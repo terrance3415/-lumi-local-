@@ -1,0 +1,5 @@
+.env
+models/
+logs/
+memory/lumi.db
+__pycache__/

@@ -1,0 +1,68 @@
+"""Config: tiny .env loader + runtime settings + provider table."""
+import os
+import pathlib
+
+ROOT = pathlib.Path(__file__).parent.resolve()
+HOME = pathlib.Path.home().resolve()
+
+
+def _load_env():
+    f = ROOT / ".env"
+    if not f.exists():
+        return
+    for line in f.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env()
+
+
+def env(key, default=""):
+    return os.environ.get(key, default)
+
+
+HOST = "127.0.0.1"
+PORT = int(env("LUMI_PORT", "8765"))
+
+# Local backend: llama.cpp `llama-server` (8080) or Ollama (11434) - both speak /v1.
+LOCAL_URL = env("LOCAL_URL", "http://127.0.0.1:8080/v1")
+LOCAL_MODEL = env("LOCAL_MODEL", "local")
+
+# provider: (base_url, key env var, default model, api style)
+PROVIDERS = {
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "anthropic/claude-sonnet-4.5", "openai"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-2.5-flash", "openai"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile", "openai"),
+    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o", "openai"),
+    "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-sonnet-4-5", "anthropic"),
+    "custom": (env("CLOUD_BASE_URL"), "CLOUD_API_KEY", "", "openai"),
+}
+
+
+def cloud_config():
+    """Return dict for the configured cloud provider, or None."""
+    name = env("CLOUD_PROVIDER").lower()
+    names = [name] if name in PROVIDERS else list(PROVIDERS)
+    for n in names:
+        base, keyvar, model, style = PROVIDERS[n]
+        key = env(keyvar) or (env("CLOUD_API_KEY") if name == n else "")
+        if key and base:
+            return {"name": n, "base": base, "key": key, "style": style,
+                    "model": env("CLOUD_MODEL") or model}
+    return None
+
+
+# Mutable runtime settings (changed from the UI).
+SETTINGS = {
+    "mode": env("LUMI_MODE", "auto"),          # auto | local | cloud
+    "tts_engine": env("TTS_ENGINE", "termux"),  # termux | piper | browser
+    "stt_engine": env("STT_ENGINE", "termux"),  # termux | whisper
+    "style": "default",                         # default | coding | brainstorm | brief
+}
+MAX_STEPS_COMPLEX = 15
+MAX_STEPS_SIMPLE = 6
+OUTPUT_DIR = pathlib.Path(env("LUMI_OUTPUT_DIR", str(HOME / "lumi-output")))
