@@ -19,10 +19,11 @@ import requests
 
 import config
 import memory
+import smarthome as home
 from styles import STYLES
 
 ALLOWED_ROOTS = [config.HOME, pathlib.Path("/sdcard/Download").resolve()]
-DENY_PARTS = {".env", ".ssh", ".gnupg", "lumi.db"}
+DENY_PARTS = {".env", ".ssh", ".gnupg", "lumi.db", "vault.enc"}
 PENDING = {}  # id -> command awaiting user confirmation
 UA = {"User-Agent": "Mozilla/5.0 (Android 13; Mobile) LumiLocal/1.0"}
 
@@ -419,6 +420,14 @@ def switch_mode(args, ctx):
     return _j(**out) if out else _j(error="give style and/or route", styles=list(STYLES))
 
 
+def smarthome(args, ctx):
+    action = (args.get("action") or "status").lower()
+    if action in ("list", "devices"):
+        return _j(devices=home.public_devices())
+    return _j(**home.execute({"action": action, "target": args.get("target") or "",
+                              "level": args.get("level"), "unit": args.get("unit") or ""}))
+
+
 def _s(name, desc, props, req=()):
     return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
         "type": "object", "properties": props, "required": list(req)}}}
@@ -449,8 +458,11 @@ SCHEMAS = [
        {"trigger": _str, "action": _str}, ["trigger", "action"]),
     _s("forget_command", "Delete a saved shortcut.", {"trigger": _str}, ["trigger"]),
     _s("list_commands", "List saved shortcuts.", {}),
-    _s("switch_mode", "Switch response style (coding/brainstorm/brief/default) and/or model route (auto/local/cloud).",
+    _s("switch_mode", "Switch response style (default/coding/brainstorm/brief/therapist) and/or model route (auto/local/cloud).",
        {"style": {"type": "string", "enum": list(STYLES)}, "route": {"type": "string", "enum": ["auto", "local", "cloud"]}}),
+    _s("smarthome", "Control Tuya lights or the Nest/Home Assistant thermostat. level is brightness 0-100 or a temperature.",
+       {"action": {"type": "string", "enum": ["on", "off", "dim", "status", "set_temperature", "list", "discover"]},
+        "target": _str, "level": {"type": "number"}, "unit": _str}),
     _s("make_pdf", "Create a PDF (simple markdown: #, ##, - bullets). Saved in ~/lumi-output unless path is absolute.",
        {"path": _str, "title": _str, "content": _str}, ["path", "content"]),
     _s("make_image", "Create a PNG text card.",

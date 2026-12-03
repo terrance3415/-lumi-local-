@@ -3,3 +3,7 @@ models/
 logs/
 memory/lumi.db
 __pycache__/
+vault.enc
+vault.enc.tmp
+vault.tmp
+smarthome_devices.json

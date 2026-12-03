@@ -13,6 +13,16 @@ header h1{font-size:18px;margin:0;flex:1}
 select,button{font:inherit;color:var(--tx);background:#262b4a;border:0;border-radius:10px;padding:8px 10px}
 .dot{width:9px;height:9px;border-radius:50%;background:#555;display:inline-block}
 .dot.on{background:var(--ok)}
+#row2{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#15192b;flex-wrap:wrap}
+#row2 select{flex:1;min-width:120px}
+#live.on,#screen.on,#vaultbtn.on{background:var(--me)}
+#livebar{display:flex;gap:8px;align-items:center;padding:8px 12px}
+#livebar[hidden]{display:none}
+#livebar[data-phase="listening"]{background:#143226}
+#livebar[data-phase="thinking"]{background:#3a2e12}
+#livebar[data-phase="speaking"]{background:#1c2a4a}
+#pulse{width:10px;height:10px;border-radius:50%;background:var(--ok);flex:none}
+#livebar[data-phase="listening"] #pulse{animation:p 1s infinite}
 #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:92%;padding:10px 13px;border-radius:16px;background:var(--card);white-space:pre-wrap;word-wrap:break-word}
 .msg.me{align-self:flex-end;background:var(--me)}
@@ -28,7 +38,11 @@ pre code{padding:0;background:none}
 #mic{width:72px;height:72px;border-radius:50%;background:var(--me);font-size:30px;padding:0;flex:none}
 #mic.rec{background:#d63c5a;animation:p 1s infinite}
 @keyframes p{50%{transform:scale(1.08)}}
-#side{display:none;padding:10px 12px;background:var(--card);font-size:14px;max-height:35vh;overflow:auto}
+#side,#vault{display:none;padding:10px 12px;background:var(--card);font-size:14px;max-height:46vh;overflow:auto}
+#vault input{display:block;width:100%;margin:6px 0;background:#262b4a;border:0;border-radius:10px;padding:10px 12px;color:var(--tx);font:inherit}
+.vent{padding:8px 0;border-bottom:1px solid #2a3050}
+#verr{color:#e6b35a;font-size:13px;min-height:1.2em}
+.vpw{width:100%}
 </style>
 </head>
 <body>
@@ -38,27 +52,71 @@ pre code{padding:0;background:none}
   <select id="mode" title="Model">
     <option value="auto">Auto router</option><option value="local">Local only</option><option value="cloud">Cloud</option>
   </select>
-  <button id="voice" title="Spoken replies">🔊</button>
-  <button id="menu">⋯</button>
+  <button id="voice" type="button" title="Spoken replies">🔊</button>
+  <button id="menu" type="button">⋯</button>
 </header>
+<div id="row2">
+  <select id="style" title="Style">
+    <option value="default">Default</option>
+    <option value="coding">Coding</option>
+    <option value="brainstorm">Brainstorm</option>
+    <option value="brief">Brief</option>
+    <option value="therapist">Therapist</option>
+  </select>
+  <select id="tvoice" title="Voice">
+    <option value="en-US-AvaNeural">Ava</option>
+    <option value="en-US-JennyNeural">Jenny</option>
+    <option value="en-US-AriaNeural">Aria</option>
+    <option value="en-US-GuyNeural">Guy</option>
+  </select>
+  <button id="live" type="button">Live</button>
+  <button id="screen" type="button">Screen</button>
+  <button id="vaultbtn" type="button">Vault</button>
+</div>
+<div id="livebar" hidden data-phase="idle">
+  <span id="pulse"></span>
+  <span id="livelabel">Listening</span>
+  <button id="liveint" type="button">Interrupt</button>
+  <button id="livestop" type="button">Stop</button>
+</div>
 <div id="side"></div>
+<div id="vault">
+  <div id="verr"></div>
+  <div id="vlock">
+    <input id="vmaster" type="password" placeholder="Master password" autocomplete="current-password">
+    <button id="vunlock" type="button">Unlock</button>
+  </div>
+  <div id="vopen" style="display:none">
+    <input id="vq" placeholder="Search site or username" autocomplete="off">
+    <button id="vlockbtn" type="button">Lock</button>
+    <div id="vlist"></div>
+    <input id="vsite" placeholder="Site" autocomplete="off">
+    <input id="vuser" placeholder="Username" autocomplete="off">
+    <input id="vpass" type="password" placeholder="Password" autocomplete="new-password">
+    <input id="vnotes" placeholder="Notes" autocomplete="off">
+    <button id="vgen" type="button">Generate</button>
+    <button id="vsave" type="button">Save</button>
+  </div>
+</div>
 <div id="chat"></div>
 <div id="bar">
   <input id="txt" placeholder="Type or tap the mic…" autocomplete="off">
-  <button id="send">Send</button>
-  <button id="mic" aria-label="Talk">🎙</button>
+  <button id="send" type="button">Send</button>
+  <button id="mic" type="button" aria-label="Talk">🎙</button>
 </div>
+<input id="shot" type="file" accept="image/*" hidden>
 <script>
 const $=id=>document.getElementById(id);
-const chat=$('chat');let speak=true,player=null,busy=false;
-const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const chat=$('chat');
+let speak=true,player=null,busy=false,live=false,epoch=0,rec=null,vrows=[],vedit='';
+let screenStream=null,screenVideo=null,pendingShot=null;
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function api(path,body){
   const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   return r.json();
 }
 function render(text){
-  // escape first, then turn fences/inline code into DOM-safe markup
-  return esc(text).replace(/```(\w*)\n?([\s\S]*?)(```|$)/g,(m,l,c)=>`<pre><button class="cp">Copy</button><code>${c.replace(/\n$/,'')}</code></pre>`)
+  return esc(text).replace(/```(\w*)\n?([\s\S]*?)(```|$)/g,(m,l,c)=>`<pre><button type="button" class="cp">Copy</button><code>${c.replace(/\n$/,'')}</code></pre>`)
     .replace(/`([^`\n]+)`/g,'<code>$1</code>');
 }
 function add(role,text,meta){
@@ -67,70 +125,344 @@ function add(role,text,meta){
   chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;
 }
 chat.addEventListener('click',e=>{
-  if(e.target.classList.contains('cp')){
-    const t=e.target.nextElementSibling.textContent;
-    (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{
-      const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();
-    });
-    e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy',1200);
-  }
+  if(!e.target.classList.contains('cp'))return;
+  const t=e.target.nextElementSibling.textContent;
+  copyText(t).then(()=>{e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy',1200);});
 });
+function copyText(t){
+  return (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{
+    const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();
+    document.execCommand('copy');a.remove();
+  });
+}
+function playBlob(blob){
+  return new Promise(done=>{
+    if(player)player.pause();
+    player=new Audio(URL.createObjectURL(blob));
+    player.playbackRate=1;
+    player.onended=player.onerror=player.onpause=()=>done();
+    player.play().catch(done);
+  });
+}
+async function fetchAudio(res,engine){
+  const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text:res.reply,engine,voice:($('tvoice')&&$('tvoice').value)||''})});
+  if(!r.ok)return false;
+  await playBlob(await r.blob());
+  return true;
+}
+function pickBrowserVoice(){
+  if(!window.speechSynthesis)return null;
+  const creepy=/compact|espeak|android|robot|zarvox|whisper|bad news|bells|boing|cellos|trinoids|bahh|junior|fred|albert/i;
+  const list=(speechSynthesis.getVoices()||[]).filter(v=>/^en([-_]|$)/i.test(v.lang)&&!creepy.test(v.name));
+  const score=v=>{
+    const n=v.name.toLowerCase();let s=0;
+    if(/natural|neural|premium|enhanced|samantha|google/.test(n))s+=6;
+    if(!v.localService)s+=3;
+    if(/en[-_]?us/i.test(v.lang))s+=1;
+    if(v.localService&&v.default)s-=4;
+    return s;
+  };
+  list.sort((a,b)=>score(b)-score(a));
+  return list[0]||null;
+}
+function browserSpeak(text){
+  return new Promise(resolve=>{
+    if(!window.speechSynthesis)return resolve(false);
+    let started=false;
+    const go=()=>{
+      if(started)return;started=true;
+      const voice=pickBrowserVoice();
+      if(!voice)return resolve(false);
+      const u=new SpeechSynthesisUtterance(text);
+      u.rate=1;u.voice=voice;u.onend=()=>resolve(true);u.onerror=()=>resolve(false);
+      speechSynthesis.cancel();speechSynthesis.speak(u);
+    };
+    if(speechSynthesis.getVoices().length)go();
+    else{const t=setTimeout(go,400);speechSynthesis.onvoiceschanged=()=>{clearTimeout(t);go();};}
+  });
+}
 async function say(res){
-  if(!speak||!res.spoken)return;
-  if(res.tts_engine==='piper'){
-    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:res.reply})});
-    if(r.ok){player&&player.pause();player=new Audio(URL.createObjectURL(await r.blob()));player.playbackRate=1;player.play();}
-  }else if(res.tts_engine==='browser'&&window.speechSynthesis){
-    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(res.spoken);u.rate=1;speechSynthesis.speak(u);
+  if(!speak||!res||!res.spoken)return;
+  const engine=res.tts_engine||'edge';
+  if(engine==='termux')return;
+  if(engine==='piper'||engine==='edge'){if(await fetchAudio(res,engine))return;}
+  browserSpeak(res.spoken);
+}
+async function speakOut(res){
+  const my=epoch;
+  if(!res||!res.spoken||epoch!==my)return;
+  const engine=res.tts_engine||'edge';
+  if((engine==='piper'||engine==='edge')&&epoch===my){
+    if(await fetchAudio(res,engine))return;
+  }
+  if(engine!=='termux'&&await browserSpeak(res.spoken))return;
+  if(!window.speechSynthesis||engine==='termux'){
+    await api('/api/tts/speak',{text:res.reply||''});
+    const t0=Date.now();
+    while(Date.now()-t0<45000&&live&&epoch===my){
+      const s=await api('/api/voice/status');
+      if(!s.speaking)break;
+      await new Promise(r=>setTimeout(r,300));
+    }
   }
 }
-async function send(text){
-  text=(text||$('txt').value).trim();if(!text||busy)return;
-  $('txt').value='';add('user',text);busy=true;
-  const wait=add('bot','…');
+async function send(text,opt){
+  opt=opt||{};
+  text=opt.fromLive?(text||'').trim():(text||$('txt').value).trim();
+  if(!text||(busy&&!opt.fromLive))return;
+  $('txt').value='';
+  const image=opt.image||undefined;
+  add('user',text,image?'screen attached':'');
+  busy=true;const my=epoch;const wait=add('bot','…');
   try{
-    const res=await api('/api/chat',{message:text,speak});
+    const res=await api('/api/chat',{message:text,speak:opt.fromLive?false:speak,image});
     wait.remove();
-    const d=add('bot',res.reply||res.error||'(no reply)',`${res.route||''}${res.steps?` · ${res.steps} tool step${res.steps>1?'s':''}`:''}`);
-    if(res.pending){
-      const c=document.createElement('div');c.className='confirm';
-      c.innerHTML=`<button class="allow">Allow</button><button class="deny">Deny</button>`;
-      const done=async ok=>{const r=await api('/api/confirm',{id:res.pending.id,approve:ok});c.remove();
-        add('bot',ok?'```\n'+res.pending.command+'\n```\n'+(r.output||r.error||''):'Cancelled.');};
-      c.querySelector('.allow').onclick=()=>done(true);c.querySelector('.deny').onclick=()=>done(false);
-      d.appendChild(c);
+    if(res.error&&!res.reply)add('bot',res.error);
+    else{
+      const d=add('bot',res.reply||'(no reply)',`${res.route||''}${res.steps?` · ${res.steps} tool step${res.steps>1?'s':''}`:''}`);
+      if(res.pending){
+        const c=document.createElement('div');c.className='confirm';
+        c.innerHTML='<button type="button" class="allow">Allow</button><button type="button" class="deny">Deny</button>';
+        const done=async ok=>{const r=await api('/api/confirm',{id:res.pending.id,approve:ok});c.remove();
+          add('bot',ok?'```\n'+res.pending.command+'\n```\n'+(typeof r.output==='string'?r.output:(r.error||'')):'Cancelled.');};
+        c.querySelector('.allow').onclick=()=>done(true);c.querySelector('.deny').onclick=()=>done(false);
+        d.appendChild(c);
+      }
+      if(res.style)$('style').value=res.style;
+      if(opt.fromLive){if(live&&my===epoch){setPhase('speaking');await speakOut(res);}}
+      else say(res);
     }
-    say(res);api('/api/status').then(refresh);
+    api('/api/status').then(refresh);
   }catch(e){wait.remove();add('bot','Network hiccup talking to Lumi: '+e)}
   busy=false;
 }
 $('send').onclick=()=>send();
 $('txt').onkeydown=e=>{if(e.key==='Enter')send()};
+function setPhase(p){
+  const bar=$('livebar');
+  bar.hidden=!live;bar.dataset.phase=live?p:'idle';
+  $('livelabel').textContent={listening:'Listening',thinking:'Thinking',speaking:'Speaking'}[p]||'';
+  $('live').classList.toggle('on',live);
+}
+function stopAudio(){
+  try{if(window.speechSynthesis)speechSynthesis.cancel();}catch(e){}
+  if(player)player.pause();
+  api('/api/stop',{});
+  try{rec&&rec.stop();}catch(e){}
+}
+function stopLive(){live=false;epoch++;stopAudio();setPhase('idle');}
+function interrupt(){epoch++;stopAudio();}
+function isStop(t){return /^(?:please\s+)?(?:stop|stop live|stop listening|pause|pause live|end live|cancel live)(?:\s+please)?[.!?]?$/i.test((t||'').trim());}
+function listenWeb(){
+  const my=epoch;
+  return new Promise(resolve=>{
+    let settled=false;const finish=t=>{if(!settled){settled=true;resolve((t||'').trim());}};
+    const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+    try{rec=new R();}catch(e){finish('');return;}
+    rec.lang='en-US';rec.interimResults=true;rec.continuous=false;
+    let final='';
+    rec.onresult=ev=>{
+      let interim='';
+      for(let i=0;i<ev.results.length;i++){
+        const piece=ev.results[i][0].transcript||'';
+        if(ev.results[i].isFinal)final+=piece;else interim+=piece;
+      }
+      $('txt').value=(final||interim).trim();
+    };
+    rec.onerror=()=>finish(final);
+    const timer=setInterval(()=>{if(!live||epoch!==my){clearInterval(timer);try{rec.stop();}catch(e){}finish('');}},200);
+    rec.onend=()=>{clearInterval(timer);finish(final);};
+    try{rec.start();}catch(e){clearInterval(timer);finish('');}
+  });
+}
+async function listenFallback(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)
+    throw new Error('No microphone and no speech recognition in this browser.');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  const mime=window.MediaRecorder&&MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'';
+  const mr=new MediaRecorder(stream,mime?{mimeType:mime}:{});
+  const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+  const ctx=new AudioContext();if(ctx.state==='suspended')await ctx.resume();
+  const an=ctx.createAnalyser();an.fftSize=2048;ctx.createMediaStreamSource(stream).connect(an);
+  const data=new Uint8Array(an.fftSize);mr.start();
+  let heard=false,quiet=0;const start=Date.now();
+  await new Promise(resolve=>{
+    const tick=()=>{
+      if(!live){resolve();return;}
+      an.getByteTimeDomainData(data);
+      let sum=0;for(const v of data){const x=(v-128)/128;sum+=x*x;}
+      if(Math.sqrt(sum/data.length)>0.02){heard=true;quiet=0;}else if(heard)quiet++;
+      if((heard&&quiet>8)||Date.now()-start>12000)resolve();else setTimeout(tick,150);
+    };tick();
+  });
+  mr.stop();await new Promise(r=>{mr.onstop=r;});
+  stream.getTracks().forEach(t=>t.stop());ctx.close();
+  if(!chunks.length)return '';
+  const blob=new Blob(chunks,{type:mr.mimeType||'audio/webm'});
+  const url=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.readAsDataURL(blob);});
+  const out=await api('/api/stt/audio',{audio:String(url).split(',')[1]||'',mime:blob.type});
+  if(out.error)throw new Error(out.error);
+  return out.text||'';
+}
+async function liveLoop(){
+  const mine=++liveLoop.n;
+  while(live&&liveLoop.n===mine){
+    setPhase('listening');
+    let text='';
+    try{text=(window.SpeechRecognition||window.webkitSpeechRecognition)?await listenWeb():await listenFallback();}
+    catch(e){add('bot',String(e.message||e));stopLive();return;}
+    if(!live||liveLoop.n!==mine)return;
+    $('txt').value='';text=(text||'').trim();
+    if(!text)continue;
+    if(isStop(text)){stopLive();return;}
+    setPhase('thinking');
+    await send(text,{fromLive:true,image:takeImage()});
+  }
+}
+liveLoop.n=0;
+$('live').onclick=()=>{if(live)stopLive();else{live=true;setPhase('listening');liveLoop();}};
+$('liveint').onclick=interrupt;$('livestop').onclick=stopLive;
 $('mic').onclick=async()=>{
+  if(live){stopLive();return;}
   const m=$('mic');if(m.classList.contains('rec'))return;
-  api('/api/stop',{});player&&player.pause();
-  m.classList.add('rec');
+  api('/api/stop',{});player&&player.pause();m.classList.add('rec');
   try{const r=await api('/api/stt',{});
     if(r.text)send(r.text);else add('bot',r.error||"Didn't catch that, try again.");
   }catch(e){add('bot','Mic error: '+e)}
   m.classList.remove('rec');
 };
-$('voice').onclick=()=>{speak=!speak;$('voice').textContent=speak?'🔊':'🔇';if(!speak){api('/api/stop',{});player&&player.pause();}};
+$('voice').onclick=()=>{speak=!speak;$('voice').textContent=speak?'🔊':'🔇';if(!speak){api('/api/stop',{});player&&player.pause();speechSynthesis&&speechSynthesis.cancel();}};
 $('mode').onchange=async()=>refresh(await api('/api/settings',{mode:$('mode').value}));
+$('style').onchange=async()=>refresh(await api('/api/settings',{style:$('style').value}));
+$('tvoice').onchange=async()=>refresh(await api('/api/settings',{tts_voice:$('tvoice').value,tts_engine:'edge'}));
+function captureFrame(){
+  if(!screenVideo||!screenVideo.videoWidth)return null;
+  const w=Math.min(1280,screenVideo.videoWidth),h=Math.round(screenVideo.videoHeight*(w/screenVideo.videoWidth));
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  c.getContext('2d').drawImage(screenVideo,0,0,w,h);
+  return c.toDataURL('image/jpeg',0.6);
+}
+function takeImage(){
+  const frame=captureFrame();
+  if(frame)return frame;
+  const shot=pendingShot;pendingShot=null;
+  if(shot&&!screenStream)$('screen').classList.remove('on');
+  return shot||undefined;
+}
+function stopScreen(){
+  if(screenStream)screenStream.getTracks().forEach(t=>t.stop());
+  screenStream=null;screenVideo=null;
+  if(!pendingShot)$('screen').classList.remove('on');
+}
+async function toggleScreen(){
+  if(screenStream){stopScreen();return;}
+  const md=navigator.mediaDevices;
+  if(md&&md.getDisplayMedia){
+    try{
+      screenStream=await md.getDisplayMedia({video:true,audio:false});
+      screenVideo=document.createElement('video');
+      screenVideo.srcObject=screenStream;screenVideo.muted=true;screenVideo.playsInline=true;
+      await screenVideo.play();
+      const track=screenStream.getVideoTracks()[0];
+      if(track)track.onended=stopScreen;
+      $('screen').classList.add('on');
+      return;
+    }catch(e){if(e&&e.name==='NotAllowedError'){add('bot','Screen share was cancelled.');return;}}
+  }
+  add('bot',"This browser can't share the screen live. Pick a screenshot instead.");
+  $('shot').click();
+}
+$('screen').onclick=toggleScreen;
+$('shot').onchange=()=>{
+  const f=$('shot').files&&$('shot').files[0];if(!f)return;
+  const fr=new FileReader();
+  fr.onload=()=>{pendingShot=fr.result;$('screen').classList.add('on');add('bot','Screenshot attached. Ask me about it.');};
+  fr.readAsDataURL(f);$('shot').value='';
+};
+function showUnlocked(on){
+  $('vlock').style.display=on?'none':'block';
+  $('vopen').style.display=on?'block':'none';
+}
+function renderVault(){
+  const q=($('vq').value||'').toLowerCase();
+  const list=$('vlist');list.innerHTML='';
+  vrows.filter(e=>!q||(e.site+' '+(e.username||'')+' '+(e.notes||'')).toLowerCase().includes(q)).forEach(e=>{
+    const d=document.createElement('div');d.className='vent';
+    d.innerHTML=`<b>${esc(e.site)}</b> <span class="meta">${esc(e.username||'')}</span>`
+      +(e.notes?`<div class="meta">${esc(e.notes)}</div>`:'')
+      +'<div><button type="button" data-act="show">Show</button> <button type="button" data-act="copy">Copy</button> <button type="button" data-act="edit">Edit</button> <button type="button" data-act="del">Delete</button></div>'
+      +'<input class="vpw" type="password" readonly hidden>';
+    const pw=d.querySelector('.vpw');
+    d.querySelector('[data-act=show]').onclick=()=>{pw.hidden=!pw.hidden;pw.value=pw.hidden?'':(e.password||'');};
+    d.querySelector('[data-act=copy]').onclick=()=>copyText(e.password||'');
+    d.querySelector('[data-act=edit]').onclick=()=>{vedit=e.id;$('vsite').value=e.site||'';$('vuser').value=e.username||'';$('vpass').value=e.password||'';$('vnotes').value=e.notes||'';};
+    d.querySelector('[data-act=del]').onclick=async()=>{if(!confirm('Delete this login?'))return;await api('/api/vault/delete',{id:e.id});loadEntries();};
+    list.appendChild(d);
+  });
+}
+async function loadEntries(){
+  const r=await api('/api/vault/entries',{q:''});
+  if(!r.ok){showUnlocked(false);$('verr').textContent=r.error||'Vault is locked.';return;}
+  vrows=r.entries||[];renderVault();
+}
+async function toggleVault(){
+  const open=$('vault').style.display!=='block';
+  $('vault').style.display=open?'block':'none';
+  $('vaultbtn').classList.toggle('on',open);
+  if(!open)return;
+  $('side').style.display='none';
+  const st=await api('/api/vault/status');
+  showUnlocked(!!st.unlocked);
+  $('verr').textContent='';
+  if(st.unlocked)loadEntries();
+}
+$('vaultbtn').onclick=toggleVault;
+$('vunlock').onclick=async()=>{
+  const r=await api('/api/vault/unlock',{password:$('vmaster').value});
+  $('vmaster').value='';
+  if(!r.ok){$('verr').textContent=r.error||'Locked.';return;}
+  $('verr').textContent=r.created?'Vault created on this phone.':'';
+  showUnlocked(true);loadEntries();
+};
+$('vmaster').onkeydown=e=>{if(e.key==='Enter'){$('vunlock').click();}};
+$('vlockbtn').onclick=async()=>{
+  await api('/api/vault/lock',{});
+  vrows=[];vedit='';$('vlist').innerHTML='';
+  ['vsite','vuser','vpass','vnotes','vq'].forEach(id=>$(id).value='');
+  $('vpass').type='password';showUnlocked(false);$('verr').textContent='Locked.';
+};
+$('vq').oninput=renderVault;
+$('vgen').onclick=async()=>{
+  const r=await api('/api/vault/generate',{length:20});
+  $('vpass').type='text';$('vpass').value=r.password||'';
+};
+$('vsave').onclick=async()=>{
+  const body={site:$('vsite').value,username:$('vuser').value,password:$('vpass').value,notes:$('vnotes').value};
+  if(vedit)body.id=vedit;
+  const r=await api('/api/vault/save',body);
+  if(!r.ok){$('verr').textContent=r.error||'Not saved.';return;}
+  vedit='';['vsite','vuser','vpass','vnotes'].forEach(id=>$(id).value='');
+  $('vpass').type='password';$('verr').textContent='Saved.';loadEntries();
+};
 function refresh(s){
   $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
-  $('mode').value=s.settings.mode;window._s=s;
+  $('mode').value=s.settings.mode;
+  if(s.settings.style&&document.activeElement!==$('style'))$('style').value=s.settings.style;
+  if(s.settings.tts_voice&&document.activeElement!==$('tvoice'))$('tvoice').value=s.settings.tts_voice;
+  window._s=s;
 }
 $('menu').onclick=async()=>{
   const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
+  $('vault').style.display='none';$('vaultbtn').classList.remove('on');
   const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
   const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
   s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>
-   <div>Voice: <select id="tts">${['termux','piper','browser'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
+   <div>Voice engine: <select id="tts">${['edge','browser','piper','termux'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
    <div>Cloud: ${esc(st.cloud||'not configured (.env)')} · ${st.online?'online':'offline'}</div>
    <div><b>Background tasks</b></div>`+
    (tasks.map(t=>`<div>#${t.id} ${esc(t.status)} - ${esc(t.goal.slice(0,60))}${t.result?`<br><small>${esc(t.result.slice(0,300))}</small>`:''}</div>`).join('')||'<div>none</div>')+
-   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq">Queue</button> <button id="clr">Clear chat</button></div>`;
+   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq" type="button">Queue</button> <button id="clr" type="button">Clear chat</button></div>`;
   s.style.display='block';
   $('lm').onchange=async e=>refresh(await api('/api/settings',{local_model:e.target.value}));
   $('tts').onchange=async e=>refresh(await api('/api/settings',{tts_engine:e.target.value}));
@@ -140,7 +472,8 @@ $('menu').onclick=async()=>{
 (async()=>{
   refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
   (await api('/api/history')).forEach(m=>add(m.role,m.content));
-  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic and talk to me.");
+  // Text only. Do not speak this greeting; startup stays quiet.
+  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
 })();
 </script>
 </body>

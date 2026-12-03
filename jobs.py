@@ -49,7 +49,7 @@ def _reminder_loop():
                 for r in c.execute("SELECT id,text FROM reminders WHERE done=0 AND due<=?", (time.time(),)).fetchall():
                     c.execute("UPDATE reminders SET done=1 WHERE id=?", (r["id"],))
                     tools._notify("Reminder", r["text"])
-                    voice.speak("Reminder: " + r["text"])
+                    voice.announce("Reminder: " + r["text"])
         except Exception:
             pass
         time.sleep(15)

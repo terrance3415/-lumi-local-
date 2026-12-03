@@ -1,0 +1,33 @@
+[
+  {
+    "name": "bedroom lights",
+    "room": "bedroom",
+    "type": "light",
+    "protocol": "tuya",
+    "id": "YOUR_DEVICE_ID",
+    "ip": "192.168.1.50",
+    "local_key": "YOUR_LOCAL_KEY",
+    "version": 3.3,
+    "switch_dps": 1,
+    "bright_dps": 22,
+    "switch_code": "switch_led",
+    "bright_code": "bright_value_v2",
+    "aliases": ["bedroom", "bedroom light"]
+  },
+  {
+    "name": "living room lights",
+    "room": "living room",
+    "type": "light",
+    "protocol": "homeassistant",
+    "entity_id": "light.living_room",
+    "aliases": ["living room"]
+  },
+  {
+    "name": "nest",
+    "room": "hall",
+    "type": "thermostat",
+    "protocol": "google_sdm",
+    "device_name": "enterprises/YOUR_PROJECT/devices/YOUR_DEVICE",
+    "aliases": ["thermostat", "nest thermostat"]
+  }
+]

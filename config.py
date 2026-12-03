@@ -59,7 +59,8 @@ def cloud_config():
 # Mutable runtime settings (changed from the UI).
 SETTINGS = {
     "mode": env("LUMI_MODE", "auto"),          # auto | local | cloud
-    "tts_engine": env("TTS_ENGINE", "termux"),  # termux | piper | browser
+    "tts_engine": env("TTS_ENGINE", "edge"),    # edge | browser | piper | termux
+    "tts_voice": env("TTS_VOICE", "en-US-AvaNeural"),
     "stt_engine": env("STT_ENGINE", "termux"),  # termux | whisper
     "style": "default",                         # default | coding | brainstorm | brief
 }

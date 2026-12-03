@@ -3,4 +3,5 @@ uvicorn
 requests
 reportlab
 # Pillow: installed via `pkg install python-pillow` on Termux
-# optional: readability-lxml, playwright
+# optional: edge-tts (neural voice), readability-lxml, playwright, tinytuya (local Tuya lights)
+# The password vault uses only the Python stdlib (AES-256-GCM + scrypt).

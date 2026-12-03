@@ -17,6 +17,9 @@ if ! pip install fastapi uvicorn requests reportlab; then
   pip install fastapi uvicorn requests reportlab
 fi
 pip install readability-lxml || echo "readability-lxml skipped (optional; built-in extractor will be used)"
+pip install edge-tts || echo "edge-tts skipped (optional neural voice; the browser voice is used instead)"
+# Optional Tuya LAN control. Binary-only so a missing wheel fails fast instead of compiling.
+pip install --only-binary=:all: tinytuya >/dev/null 2>&1 || echo "tinytuya skipped (optional). For local Tuya lights later: pip install tinytuya"
 
 [ -f .env ] || cp .env.example .env
 mkdir -p models logs memory
@@ -26,6 +29,6 @@ case "$MODEL_SIZE" in
 esac
 if [ ! -s "models/$F" ]; then curl -L -C - --fail -o "models/$F" "$U"; fi
 grep -q '^MODEL_FILE=' .env || echo "MODEL_FILE=models/$F" >> .env
-chmod +x start-lumi.sh start-termux.sh install-termux.sh
+chmod +x start-lumi.sh start-termux.sh install-termux.sh discover-smarthome.py
 echo
 echo "Installed. Edit .env to add a cloud API key (optional), then run: ./start-lumi.sh"
