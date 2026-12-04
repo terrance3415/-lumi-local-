@@ -255,7 +255,7 @@ def run_turn(user_text, mode=None, background=False, use_history=True, image=Non
             else:
                 reply = _tool_loop("cloud", base + [{"role": "user", "content": model_text}], budget, ctx, events)
         except Exception as e:
-            note += f" -> cloud failed ({str(e)[:80]}), fell back to local"
+            note += f" -> cloud failed ({str(e)[:260]}), fell back to local"
             ctx, events = {"background": background}, []
     if reply is None:
         budget = Budget(config.MAX_STEPS_SIMPLE + (4 if cx else 0))

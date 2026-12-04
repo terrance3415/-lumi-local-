@@ -6,16 +6,45 @@ ROOT = pathlib.Path(__file__).parent.resolve()
 HOME = pathlib.Path.home().resolve()
 
 
-def _load_env():
-    f = ROOT / ".env"
-    if not f.exists():
-        return
-    for line in f.read_text().splitlines():
+def _parse_env_value(raw):
+    """Unquote a value and drop unquoted inline comments. `KEY= # note` is empty."""
+    v = raw.strip()
+    if not v or v[0] == "#":
+        return ""
+    if v[0] in "\"'":
+        end = v.find(v[0], 1)
+        if end != -1:
+            return v[1:end]
+    if "#" in v:
+        v = v.split("#", 1)[0].rstrip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        return v[1:-1]
+    return v
+
+
+def _parse_env_text(text):
+    """Later assignments win. Returns only keys defined in this text."""
+    out = {}
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        k = k.strip()
+        if k:
+            out[k] = _parse_env_value(v)
+    return out
+
+
+def _load_env(path=None):
+    """Fill os.environ from a .env file. Real process env wins; later file lines override earlier ones."""
+    f = pathlib.Path(path) if path else ROOT / ".env"
+    if not f.exists():
+        return
+    preexisting = set(os.environ)
+    for k, v in _parse_env_text(f.read_text()).items():
+        if k not in preexisting:
+            os.environ[k] = v
 
 
 _load_env()

@@ -170,7 +170,11 @@ def listen(seconds=8):
     if not shutil.which("termux-speech-to-text"):
         raise RuntimeError("termux-speech-to-text not found (install termux-api + Termux:API app)")
     r = subprocess.run(["termux-speech-to-text"], capture_output=True, text=True, timeout=45)
-    return r.stdout.strip()
+    text = (r.stdout or "").strip()
+    # Silence/noise comes back as "ERROR: ERROR_NO_MATCH" on stdout. That is not a user message.
+    if r.returncode != 0 or text.upper().startswith("ERROR"):
+        return ""
+    return text
 
 
 def _listen_whisper(seconds):

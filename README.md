@@ -41,7 +41,7 @@ bash install-termux.sh          # edge-tts and tinytuya are optional and non-fat
 ```bash
 cd ~/lumi-local && ./start-lumi.sh
 ```
-Opens `http://127.0.0.1:8765`. Tap the mic and talk.
+Opens `http://127.0.0.1:8765`. Tap the mic and talk. `LUMI_MODE=cloud` skips `llama-server`. Local mode starts it with one slot and a 2048 context (`-np 1 -c 2048 --cache-ram 0`) so the phone does not allocate a huge prompt cache.
 
 ## Cloud boost (optional)
 ```bash

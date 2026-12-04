@@ -429,8 +429,11 @@ def smarthome(args, ctx):
 
 
 def _s(name, desc, props, req=()):
-    return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
-        "type": "object", "properties": props, "required": list(req)}}}
+    fn = {"name": name, "description": desc}
+    # Gemini rejects OBJECT schemas with empty properties. Anthropic still wants one; llm.py adds it.
+    if props:
+        fn["parameters"] = {"type": "object", "properties": props, "required": list(req)}
+    return {"type": "function", "function": fn}
 
 
 _str = {"type": "string"}

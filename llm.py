@@ -69,14 +69,50 @@ def _text_tool_calls(content):
     return content, calls
 
 
+def _openai_tools(tools):
+    """Drop empty parameter objects. Gemini 400s on `"properties": {}`."""
+    if not tools:
+        return None
+    out = []
+    for t in tools:
+        fn = dict(t.get("function") or {})
+        params = fn.get("parameters")
+        if isinstance(params, dict) and not params.get("properties"):
+            fn.pop("parameters", None)
+        out.append({"type": t.get("type", "function"), "function": fn})
+    return out or None
+
+
+def _anthropic_tools(tools):
+    """Anthropic requires an object schema even when a tool takes no arguments."""
+    out = []
+    for t in tools or []:
+        fn = t.get("function") or {}
+        params = fn.get("parameters")
+        if not isinstance(params, dict) or not params.get("properties"):
+            params = {"type": "object", "properties": {}}
+        out.append({"name": fn["name"], "description": fn.get("description") or "", "input_schema": params})
+    return out
+
+
+def _raise_http(r):
+    text = r.text or ""
+    low = text.lower()
+    # Gemini's useful text ("properties: should be non-empty", model name) sits past a short slice.
+    full = r.status_code in (400, 404) and any(s in low for s in ("tool", "model", "properties"))
+    detail = text.strip() if full else text[:300]
+    raise RuntimeError(f"{r.status_code}: {detail}")
+
+
 def _openai(base, key, model, messages, tools, timeout, extra_headers=None):
     body = {"model": model, "messages": messages, "temperature": 0.5, "max_tokens": 1500}
-    if tools:
-        body["tools"] = tools
+    cleaned = _openai_tools(tools)
+    if cleaned:
+        body["tools"] = cleaned
     headers = {"Authorization": f"Bearer {key}" if key else "Bearer none", **(extra_headers or {})}
     r = requests.post(base + "/chat/completions", json=body, headers=headers, timeout=timeout)
     if not r.ok:
-        raise RuntimeError(f"{r.status_code}: {r.text[:300]}")
+        _raise_http(r)
     msg = r.json()["choices"][0]["message"]
     calls = []
     for tc in msg.get("tool_calls") or []:
@@ -142,13 +178,13 @@ def _anthropic(cfg, messages, tools, timeout, model=None):
         elif r == "tool":
             push("user", [{"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]}])
     body = {"model": model or cfg["model"], "system": system, "messages": out, "max_tokens": 2000, "temperature": 0.5}
-    if tools:
-        body["tools"] = [{"name": t["function"]["name"], "description": t["function"]["description"],
-                          "input_schema": t["function"]["parameters"]} for t in tools]
+    anth_tools = _anthropic_tools(tools)
+    if anth_tools:
+        body["tools"] = anth_tools
     r = requests.post(cfg["base"] + "/messages", json=body, timeout=timeout,
                       headers={"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"})
     if not r.ok:
-        raise RuntimeError(f"{r.status_code}: {r.text[:300]}")
+        raise RuntimeError(f"{r.status_code}: {(r.text or '')[:300]}")
     text, calls = "", []
     for b in r.json()["content"]:
         if b["type"] == "text":
