@@ -29,6 +29,6 @@ case "$MODEL_SIZE" in
 esac
 if [ ! -s "models/$F" ]; then curl -L -C - --fail -o "models/$F" "$U"; fi
 grep -q '^MODEL_FILE=' .env || echo "MODEL_FILE=models/$F" >> .env
-chmod +x start-lumi.sh start-termux.sh install-termux.sh discover-smarthome.py
+chmod +x start-lumi.sh start-termux.sh install-termux.sh discover-smarthome.py setup-phone-access.sh
 echo
 echo "Installed. Edit .env to add a cloud API key (optional), then run: ./start-lumi.sh"

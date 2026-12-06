@@ -15,6 +15,7 @@ Private voice-first phone assistant for Termux (Android, ARM64). Offline-first w
 - **Screen share**: Screen uses `getDisplayMedia` when the browser allows it. On Android, pick a screenshot instead. The frame goes to a vision model if `.env` has one (`VISION_MODEL` optional). A text-only local model says so plainly.
 - **Smart home**: Tuya lights on the LAN (optional `tinytuya`, optional Tuya Cloud fallback) and Nest / Home Assistant. "Turn on the lights", "dim bedroom lights to 30%", "set nest to 72", "check thermostat".
 - **Password vault**: Vault tab. AES-256-GCM with a scrypt master password (`vault.enc`). Unlock, search, copy, generate. Passwords are never spoken and never sent to a model.
+- **Phone access**: after `./setup-phone-access.sh`, Lumi can open an app, scroll, and read on-screen text over wireless ADB (no root). Example: "open my cash-out app and read the transfer history."
 - **Tools**: `run_shell` (confirmation for destructive commands), `read_file`/`write_file`/`list_dir` (`~/` and `/sdcard/Download` only), `web_search`, `fetch_url` (readability text, form listing, optional Playwright rendering), `notify`, `reminder`, `clipboard`, `make_pdf` (ReportLab), `make_image` (Pillow), `start_background_task`.
 - **Background queue**: long tasks run on the cloud model; you get an Android notification when done.
 - **UI**: `http://127.0.0.1:8765` mobile-first chat, big mic, copy buttons on code blocks, model switcher.
@@ -94,6 +95,26 @@ Open Vault, set a master password (at least 4 characters), and add logins. The f
 Live prefers the browser speech recognizer. Replies play an edge-tts MP3 at 1x (`TTS_VOICE`, default `en-US-AvaNeural`). If that request fails, the page uses the best non-robotic English Web Speech voice. Listening still falls back to `/api/stt/audio` when the browser has no speech recognition (`WHISPER_BIN`, `WHISPER_MODEL`, and ffmpeg). Stop ends the loop. Interrupt cuts the current reply and listens again. Opening the app does not speak.
 
 Screen share captures a frame when you send or speak. `/api/screen` reports whether a vision model is configured. Set `LOCAL_VISION=1` only when the local GGUF is multimodal.
+
+## Phone access (wireless debugging, no root)
+
+Lumi talks to this phone with `adb` from Termux (`pkg install android-tools`). Nothing here needs root. Do this once, and again whenever the wireless-debugging port changes (reboot or a different Wi-Fi):
+
+1. Settings > About phone > Software information > tap **Build number** 7 times.
+2. Settings > Developer options > turn **Wireless debugging** ON. The phone has to be on Wi-Fi.
+3. Tap **Pair device with pairing code**. Leave the popup open.
+4. Split the screen so Termux and that popup are both visible.
+5. In Termux:
+
+```bash
+cd ~/lumi-local && ./setup-phone-access.sh
+```
+
+Type the **pairing port** and the 6-digit **code** from the popup (`adb pair localhost:<pairing port> <code>`). Then type the **connect port** shown on the main Wireless debugging page, not the popup (`adb connect localhost:<connect port>`). The script saves that connect port as `ADB_PORT` in `.env`.
+
+Ask Lumi to open an app and read it, for example "open my cash-out app and read the transfer history." It opens the package, dumps the UI, scrolls a few times, and returns the text. If it says the phone is not connected, the port changed: re-run `./setup-phone-access.sh`.
+
+Apps that set `FLAG_SECURE` can block screenshots (the image is black). The on-screen text from the UI dump usually still works.
 
 ## Notes
 - Reminders fire from a scheduler inside Lumi (SQLite-backed) rather than `termux-job-scheduler`, which has a 15-minute minimum. `start-termux.sh` takes a wake lock so it keeps running; overdue reminders fire on next start.

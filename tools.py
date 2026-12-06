@@ -428,6 +428,11 @@ def smarthome(args, ctx):
                               "level": args.get("level"), "unit": args.get("unit") or ""}))
 
 
+def phone(args, ctx):
+    import phone_access
+    return _j(**phone_access.dispatch(args or {}))
+
+
 def _s(name, desc, props, req=()):
     fn = {"name": name, "description": desc}
     # Gemini rejects OBJECT schemas with empty properties. Anthropic still wants one; llm.py adds it.
@@ -466,6 +471,10 @@ SCHEMAS = [
     _s("smarthome", "Control Tuya lights or the Nest/Home Assistant thermostat. level is brightness 0-100 or a temperature.",
        {"action": {"type": "string", "enum": ["on", "off", "dim", "status", "set_temperature", "list", "discover"]},
         "target": _str, "level": {"type": "number"}, "unit": _str}),
+    _s("phone", "This Android phone over wireless ADB. read opens an app, scrolls, and returns on-screen text. "
+       "target is an app name, on-screen text, a direction (up/down), or a remote file path.",
+       {"action": {"type": "string", "enum": ["status", "open", "apps", "screenshot", "read", "scroll", "tap", "pull"]},
+        "target": _str, "query": _str, "path": _str, "scrolls": {"type": "integer"}}, ["action"]),
     _s("make_pdf", "Create a PDF (simple markdown: #, ##, - bullets). Saved in ~/lumi-output unless path is absolute.",
        {"path": _str, "title": _str, "content": _str}, ["path", "content"]),
     _s("make_image", "Create a PNG text card.",
