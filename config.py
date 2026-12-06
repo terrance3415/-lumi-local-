@@ -96,3 +96,27 @@ SETTINGS = {
 MAX_STEPS_COMPLEX = 15
 MAX_STEPS_SIMPLE = 6
 OUTPUT_DIR = pathlib.Path(env("LUMI_OUTPUT_DIR", str(HOME / "lumi-output")))
+
+
+def _int(key, default):
+    try:
+        return int(env(key, str(default)))
+    except ValueError:
+        return default
+
+
+def _float(key, default):
+    try:
+        return float(env(key, str(default)))
+    except ValueError:
+        return default
+
+
+WORKER_NICE = _int("LUMI_WORKER_NICE", 10)
+WORKER_OOM_SCORE = _int("LUMI_WORKER_OOM_SCORE", 500)
+MAIN_OOM_SCORE = _int("LUMI_MAIN_OOM_SCORE", 0)
+WORKER_MIN_FREE_MB = _int("LUMI_WORKER_MIN_FREE_MB", 400)
+WORKER_MAX_RSS_MB = _int("LUMI_WORKER_MAX_RSS_MB", 700)
+WORKER_MAX_ATTEMPTS = _int("LUMI_WORKER_MAX_ATTEMPTS", 3)
+WORKER_POLL_SEC = _float("LUMI_WORKER_POLL_SEC", 2)
+WORKER_HANG_SEC = _int("LUMI_WORKER_HANG_SEC", 180)

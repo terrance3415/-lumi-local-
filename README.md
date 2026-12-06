@@ -17,7 +17,7 @@ Private voice-first phone assistant for Termux (Android, ARM64). Offline-first w
 - **Password vault**: Vault tab. AES-256-GCM with a scrypt master password (`vault.enc`). Unlock, search, copy, generate. Passwords are never spoken and never sent to a model.
 - **Phone access**: after `./setup-phone-access.sh`, Lumi can open an app, scroll, and read on-screen text over wireless ADB (no root). Example: "open my cash-out app and read the transfer history."
 - **Tools**: `run_shell` (confirmation for destructive commands), `read_file`/`write_file`/`list_dir` (`~/` and `/sdcard/Download` only), `web_search`, `fetch_url` (readability text, form listing, optional Playwright rendering), `notify`, `reminder`, `clipboard`, `make_pdf` (ReportLab), `make_image` (Pillow), `start_background_task`.
-- **Background queue**: long tasks run on the cloud model; you get an Android notification when done.
+- **Background worker**: long tasks go to a separate Python process (`worker.py`) that only uses the local model. Queued work survives a Termux restart. You get a notification when it finishes.
 - **UI**: `http://127.0.0.1:8765` mobile-first chat, big mic, copy buttons on code blocks, model switcher.
 
 ## Install (Termux, from F-Droid/GitHub + the Termux:API app)
@@ -115,6 +115,24 @@ Type the **pairing port** and the 6-digit **code** from the popup (`adb pair loc
 Ask Lumi to open an app and read it, for example "open my cash-out app and read the transfer history." It opens the package, dumps the UI, scrolls a few times, and returns the text. If it says the phone is not connected, the port changed: re-run `./setup-phone-access.sh`.
 
 Apps that set `FLAG_SECURE` can block screenshots (the image is black). The on-screen text from the UI dump usually still works.
+
+## Background worker
+
+Chat and reminders stay in `app.py`. A long task (`start_background_task`, or the tasks box in the menu) is a row in SQLite. `app.py` starts `worker.py` as a second process and restarts it if it dies. The worker has no chat history and calls only the local model server. It does not use the cloud API key.
+
+```
+start-lumi.sh
+  llama-server (-np 1)     skipped when LUMI_MODE=cloud
+  app.py                   chat, reminders, watches the worker
+    worker.py              local tasks only, lower priority
+         SQLite tasks (WAL) is the queue
+```
+
+If Termux is killed, queued rows are still there. A row left `running` is put back to `queued` and its attempt count goes up. After `LUMI_WORKER_MAX_ATTEMPTS` (default 3) it is marked failed.
+
+The worker asks to be killed before the chat process (`oom_score_adj`, default 500 vs 0 for the app) and lowers its CPU priority (`nice`, default 10). On a phone without root, `oom_score_adj` often cannot be written; that error is ignored. New tasks wait when `MemAvailable` is under `LUMI_WORKER_MIN_FREE_MB` (default 400) or the worker RSS is over `LUMI_WORKER_MAX_RSS_MB` (default 700). llama-server stays one slot (`-np 1`), and local completions share a file lock so the worker and a chat reply don't run two at once.
+
+If llama-server or Ollama is down, the task stays queued and is tried again later. It is never sent to the cloud.
 
 ## Notes
 - Reminders fire from a scheduler inside Lumi (SQLite-backed) rather than `termux-job-scheduler`, which has a 15-minute minimum. `start-termux.sh` takes a wake lock so it keeps running; overdue reminders fire on next start.

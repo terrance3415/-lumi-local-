@@ -1,4 +1,6 @@
 """Model backends (local OpenAI-compatible, cloud OpenAI-compatible, Anthropic) + smart router."""
+import contextlib
+import fcntl
 import json
 import re
 import socket
@@ -194,10 +196,32 @@ def _anthropic(cfg, messages, tools, timeout, model=None):
     return {"content": text, "tool_calls": calls}
 
 
+@contextlib.contextmanager
+def local_slot():
+    """One local completion at a time. llama-server is started with -np 1."""
+    try:
+        path = config.ROOT / "logs" / "inference.lock"
+        path.parent.mkdir(exist_ok=True)
+        fh = open(path, "a+")
+    except OSError:
+        yield
+        return
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        fh.close()
+
+
 def chat(backend, messages, tools=None, model=None):
     """backend: 'local' or 'cloud'. Returns {'content', 'tool_calls': [{id,name,args}]}."""
     if backend == "local":
-        return _openai(config.LOCAL_URL, "", model or config.LOCAL_MODEL, messages, tools, timeout=300)
+        with local_slot():
+            return _openai(config.LOCAL_URL, "", model or config.LOCAL_MODEL, messages, tools, timeout=300)
     cfg = config.cloud_config()
     if not cfg:
         raise RuntimeError("no cloud API key configured")

@@ -22,7 +22,10 @@ async def lifespan(app):
     memory.init()
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     jobs.start()
-    yield
+    try:
+        yield
+    finally:
+        jobs.stop()
 
 
 app = FastAPI(title="Lumi Local", lifespan=lifespan)

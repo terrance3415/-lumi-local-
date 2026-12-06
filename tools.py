@@ -480,7 +480,7 @@ SCHEMAS = [
     _s("make_image", "Create a PNG text card.",
        {"path": _str, "text": _str, "width": {"type": "integer"}, "height": {"type": "integer"}, "bg": _str, "fg": _str},
        ["path", "text"]),
-    _s("start_background_task", "Queue a long task to run in the background; user is notified when finished.",
+    _s("start_background_task", "Hand a long task to the separate local worker (not the cloud). The user is notified when it finishes.",
        {"goal": _str}, ["goal"]),
 ]
 REGISTRY = {f["function"]["name"]: globals()[f["function"]["name"]] for f in SCHEMAS}

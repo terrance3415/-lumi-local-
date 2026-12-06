@@ -223,7 +223,7 @@ def _vision_turn(user_text, image, background, use_history):
     return _finish(stored, reply, note, background, events, ctx.get("pending"), sum(1 for e in events if "tool" in e))
 
 
-def run_turn(user_text, mode=None, background=False, use_history=True, image=None):
+def run_turn(user_text, mode=None, background=False, use_history=True, image=None, local_only=False):
     """Returns {reply, route, steps, events, pending, style}."""
     mode = mode or config.SETTINGS["mode"]
     shortcut = None if background else memory.match_command(user_text)
@@ -240,7 +240,10 @@ def run_turn(user_text, mode=None, background=False, use_history=True, image=Non
             _maybe_style(user_text)
     if image:
         return _vision_turn(user_text, image, background, use_history)
-    backend, cx, note = llm.route(user_text, "cloud" if background and config.cloud_config() else mode)
+    if local_only:
+        backend, cx, note = "local", llm.is_complex(user_text), "local (worker)"
+    else:
+        backend, cx, note = llm.route(user_text, "cloud" if background and config.cloud_config() else mode)
     base = [{"role": "system", "content": system_prompt()}]
     if use_history:
         base += memory.history(16)

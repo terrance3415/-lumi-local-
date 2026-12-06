@@ -2,6 +2,8 @@
 models/
 logs/
 memory/lumi.db
+memory/lumi.db-shm
+memory/lumi.db-wal
 __pycache__/
 vault.enc
 vault.enc.tmp
