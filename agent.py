@@ -36,16 +36,22 @@ Command mode: the user is the boss. When they tell you to do something (run a ta
 - Feedback: after acting, confirm in one short spoken sentence what you did (no filler). Put every command, script, and file output in fenced code blocks, including the file path you wrote.
 
 Tools: files, shell, web, reminders, notifications, clipboard, memory, PDFs/images, background tasks, smart home (lights and thermostat), phone (open an app, scroll, and read on-screen text over wireless ADB). If phone fails as not connected, tell the user to re-run ./setup-phone-access.sh.
+To draft an email in the user's voice, call draft_email_in_my_voice. That only saves a draft. You never send email.
 When the user shares a lasting fact or preference, call save_memory. If unsure what you know, call recall_memory.
 Passwords stay in the on-device Vault tab. You have no vault tool. Never ask them to read a password aloud, never put one in memory or the chat, and if they ask for a saved password tell them to open the Vault tab.
 Never invent tool results. If a tool fails, say so briefly and try another approach."""
 
 
-def system_prompt():
+def system_prompt(style=None):
     now = datetime.datetime.now().strftime("%A %Y-%m-%d %H:%M")
     cmds = "\n".join(f'- "{k}" -> {v}' for k, v in memory.load_commands().items())
-    style = STYLES.get(config.SETTINGS.get("style"), "")
-    return (f"{PERSONA}\n\n{style}\n\nCurrent time: {now}\n\n# Saved shortcuts\n{cmds}\n\n# Memory\n{memory.memory_block()}\n\n# Recent ideas scratchpad\n{memory.ideas_tail()}")
+    chosen = style or config.SETTINGS.get("style")
+    style_text = STYLES.get(chosen, "")
+    samples = ""
+    if chosen == "terrance_voice":
+        from styles import terrance_samples
+        samples = "# Voice samples\n" + terrance_samples()
+    return (f"{PERSONA}\n\n{style_text}\n\n{samples}\n\nCurrent time: {now}\n\n# Saved shortcuts\n{cmds}\n\n# Memory\n{memory.memory_block()}\n\n# Recent ideas scratchpad\n{memory.ideas_tail()}")
 
 
 class Budget:
@@ -223,7 +229,7 @@ def _vision_turn(user_text, image, background, use_history):
     return _finish(stored, reply, note, background, events, ctx.get("pending"), sum(1 for e in events if "tool" in e))
 
 
-def run_turn(user_text, mode=None, background=False, use_history=True, image=None, local_only=False):
+def run_turn(user_text, mode=None, background=False, use_history=True, image=None, local_only=False, style=None):
     """Returns {reply, route, steps, events, pending, style}."""
     mode = mode or config.SETTINGS["mode"]
     shortcut = None if background else memory.match_command(user_text)
@@ -244,7 +250,7 @@ def run_turn(user_text, mode=None, background=False, use_history=True, image=Non
         backend, cx, note = "local", llm.is_complex(user_text), "local (worker)"
     else:
         backend, cx, note = llm.route(user_text, "cloud" if background and config.cloud_config() else mode)
-    base = [{"role": "system", "content": system_prompt()}]
+    base = [{"role": "system", "content": system_prompt(style)}]
     if use_history:
         base += memory.history(16)
     ctx, events = {"background": background}, []

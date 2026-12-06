@@ -433,6 +433,22 @@ def phone(args, ctx):
     return _j(**phone_access.dispatch(args or {}))
 
 
+def draft_email_in_my_voice(args, ctx):
+    """Queue a voice draft. The worker saves it. This function does not send mail."""
+    import json
+    import jobs
+    to = " ".join(str(args.get("to") or "").split())
+    subject = " ".join(str(args.get("subject") or args.get("topic") or "").split())
+    points = str(args.get("points") or args.get("key_points") or "").strip()
+    thread = str(args.get("thread") or "").strip()
+    if not to or not (subject or points):
+        return _j(error="Need who it's to, and a subject or the key points.")
+    payload = {"type": "draft_email", "to": to, "subject": subject, "points": points, "thread": thread,
+               "open_on_phone": bool(args.get("open_on_phone"))}
+    return _j(task_id=jobs.enqueue(json.dumps(payload)),
+              note="I'll draft that in your voice and save it. I will not send it.")
+
+
 def _s(name, desc, props, req=()):
     fn = {"name": name, "description": desc}
     # Gemini rejects OBJECT schemas with empty properties. Anthropic still wants one; llm.py adds it.
@@ -482,6 +498,10 @@ SCHEMAS = [
        ["path", "text"]),
     _s("start_background_task", "Hand a long task to the separate local worker (not the cloud). The user is notified when it finishes.",
        {"goal": _str}, ["goal"]),
+    _s("draft_email_in_my_voice",
+       "Queue an email draft in Terrance's voice for the local worker. It saves a Gmail draft or a local file. It never sends.",
+       {"to": _str, "subject": _str, "points": _str, "thread": _str, "open_on_phone": {"type": "boolean"}},
+       ["to", "points"]),
 ]
 REGISTRY = {f["function"]["name"]: globals()[f["function"]["name"]] for f in SCHEMAS}
 

@@ -134,6 +134,8 @@ The worker asks to be killed before the chat process (`oom_score_adj`, default 5
 
 If llama-server or Ollama is down, the task stays queued and is tried again later. It is never sent to the cloud.
 
+One worker job is `draft_email`. Ask Lumi to draft in your voice (`draft_email_in_my_voice`). It writes the mail from `memory/terrance_voice_samples.md` (add your own notes under "My samples") and saves a Gmail draft, or a file in `drafts/` if `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` are not set. It does not send. A Gmail app password is under Google account, Security, 2-Step Verification, App passwords. You can also store that password in the vault under a Gmail entry.
+
 ## Notes
 - Reminders fire from a scheduler inside Lumi (SQLite-backed) rather than `termux-job-scheduler`, which has a 15-minute minimum. `start-termux.sh` takes a wake lock so it keeps running; overdue reminders fire on next start.
 - Local-only bind and Host/Origin checks stop other apps and websites from driving the shell tool.

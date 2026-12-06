@@ -2,16 +2,20 @@
 
 Own process and no chat history. Talks only to the local model server.
 """
+import json
 import os
 import sys
 import time
 
 import agent
 import config
+import drafts
 import jobs
 import llm
 import memory
 import tools
+
+KNOWN_JOBS = {"prompt", "draft_email"}
 
 
 def apply_limits():
@@ -69,28 +73,85 @@ def write_heartbeat():
     path.write_text(f"{os.getpid()} {time.time()}\n")
 
 
+def parse_job(goal):
+    text = (goal or "").strip()
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return {"type": "prompt", "goal": text}
+        if isinstance(data, dict) and data.get("type"):
+            data["type"] = str(data["type"])
+            return data
+    return {"type": "prompt", "goal": text}
+
+
+def _run_local(text, style=None):
+    return agent.run_turn(text, mode="local", background=True, use_history=False,
+                          local_only=True, style=style)["reply"]
+
+
+def _finish_or_retry(task, reply):
+    if (reply or "").startswith("I can't reach my local model"):
+        state = jobs.requeue_task(task["id"], reply[:2000])
+        tools._notify("Lumi task failed" if state == "failed" else "Lumi task waiting for the local model", reply[:200])
+        return state
+    return None
+
+
+def run_draft(task, job):
+    reply = _run_local(drafts.draft_prompt(job), style="terrance_voice")
+    waiting = _finish_or_retry(task, reply)
+    if waiting:
+        return waiting
+    subject, body = drafts.split_draft(reply, job.get("subject") or job.get("topic"))
+    saved = drafts.save_draft(job.get("to") or "", subject, body)
+    note = ""
+    if job.get("open_on_phone"):
+        note = " " + drafts.open_gmail_compose(job.get("to") or "", subject, body)
+    where = saved.get("path") or saved.get("folder") or saved.get("where")
+    preview = " ".join(body.split())[:400]
+    result = f"Draft not sent.\nSubject: {subject}\nTo: {job.get('to') or ''}\nPreview: {preview}\nSaved: {where}.{note}"
+    jobs.finish_task(task["id"], "done", result)
+    tools._notify("Lumi draft saved", result[:200])
+    return "done"
+
+
 def process_one():
-    """Claim and run a single task. Returns idle, paused, no-model, or done."""
+    """Claim and run a single task. Returns idle, paused, no-model, failed, or done."""
     write_heartbeat()
     if not memory_ok():
         return "paused"
+    nxt = jobs.peek_task()
+    if not nxt:
+        return "idle"
+    job = parse_job(nxt["goal"])
+    if job["type"] not in KNOWN_JOBS:
+        task = jobs.claim_task()
+        if not task:
+            return "idle"
+        msg = f"Unknown job type: {job['type']}. This worker only drafts email or runs a plain local task."
+        jobs.finish_task(task["id"], "failed", msg)
+        tools._notify("Lumi task failed", msg[:200])
+        return "failed"
     if not llm.local_up():
         return "no-model"
     task = jobs.claim_task()
     if not task:
         return "idle"
+    job = parse_job(task["goal"])
     try:
-        reply = agent.run_turn(task["goal"], mode="local", background=True, use_history=False,
-                               local_only=True)["reply"]
+        if job["type"] == "draft_email":
+            return run_draft(task, job)
+        reply = _run_local(task["goal"])
     except Exception as e:
         reply = f"{type(e).__name__}: {e}"
         state = jobs.requeue_task(task["id"], reply[:2000])
         tools._notify("Lumi task failed" if state == "failed" else "Lumi task retrying", reply[:200])
         return state
-    if (reply or "").startswith("I can't reach my local model"):
-        state = jobs.requeue_task(task["id"], reply[:2000])
-        tools._notify("Lumi task failed" if state == "failed" else "Lumi task waiting for the local model", reply[:200])
-        return state
+    waiting = _finish_or_retry(task, reply)
+    if waiting:
+        return waiting
     jobs.finish_task(task["id"], "done", reply)
     tools._notify("Lumi task finished", (reply or "")[:200])
     return "done"

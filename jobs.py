@@ -50,6 +50,15 @@ def claim_task():
     return {"id": row["id"], "goal": row["goal"], "attempts": row["attempts"] or 0}
 
 
+def peek_task():
+    """Oldest queued job, without claiming it."""
+    with memory.db() as c:
+        row = c.execute("SELECT id, goal FROM tasks WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+    if not row:
+        return None
+    return {"id": row["id"], "goal": row["goal"]}
+
+
 def finish_task(tid, status, result):
     with memory.db() as c:
         c.execute("UPDATE tasks SET status=?, result=?, finished=?, heartbeat=? WHERE id=?",
