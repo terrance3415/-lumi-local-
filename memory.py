@@ -1,14 +1,17 @@
 """Persistent memory: SQLite (facts, chat, reminders, tasks) + Markdown files."""
 import datetime
 import json
+import os
+import pathlib
 import re
 import sqlite3
 import threading
 
+import config
 from config import ROOT
 
 MEM_DIR = ROOT / "memory"
-DB = MEM_DIR / "lumi.db"
+DB = pathlib.Path(os.environ["LUMI_DB"]) if os.environ.get("LUMI_DB") else MEM_DIR / "lumi.db"
 FILES = {k: MEM_DIR / f"{k}.md" for k in ("profile", "behavior", "workstreams", "journal")}
 _lock = threading.Lock()
 
@@ -35,6 +38,8 @@ SEED = {
 def db():
     c = sqlite3.connect(DB, timeout=10)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA busy_timeout=5000")
     return c
 
 
@@ -51,9 +56,16 @@ def init():
         CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, goal TEXT, status TEXT, result TEXT,
                                          created TEXT, finished TEXT);
         """)
-        # Anything left running from a previous crash is dead.
-        c.execute("UPDATE tasks SET status='failed', result='Interrupted by restart' "
-                  "WHERE status IN ('queued','running')")
+        cols = {row[1] for row in c.execute("PRAGMA table_info(tasks)")}
+        if "attempts" not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN attempts INTEGER DEFAULT 0")
+        if "heartbeat" not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN heartbeat TEXT")
+        # A killed worker leaves rows 'running'. Put them back. Queued work stays queued.
+        c.execute("UPDATE tasks SET status='queued', attempts=COALESCE(attempts,0)+1 WHERE status='running'")
+        c.execute("UPDATE tasks SET status='failed', result='Stopped after too many retries', finished=? "
+                  "WHERE status='queued' AND COALESCE(attempts,0) >= ?",
+                  (now(), config.WORKER_MAX_ATTEMPTS))
 
 
 def now():

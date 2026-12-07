@@ -10,8 +10,11 @@ import config
 import jobs
 import llm
 import memory
+import smarthome
 import tools
+import vault
 import voice
+from styles import STYLES
 
 
 @contextlib.asynccontextmanager
@@ -19,7 +22,10 @@ async def lifespan(app):
     memory.init()
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     jobs.start()
-    yield
+    try:
+        yield
+    finally:
+        jobs.stop()
 
 
 app = FastAPI(title="Lumi Local", lifespan=lifespan)
@@ -43,16 +49,30 @@ def index():
     return FileResponse(config.ROOT / "ui" / "index.html")
 
 
+def _nostore(data, code=200):
+    return JSONResponse(data, status_code=code, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/chat")
 def chat(body: dict):
     text = (body.get("message") or "").strip()
-    if not text:
+    image = (body.get("image") or "").strip()
+    if not text and not image:
         return {"error": "empty message"}
-    res = agent.run_turn(text, mode=config.SETTINGS["mode"])
-    res["spoken"] = voice.clean_for_speech(res["reply"])[0]
+    if not text:
+        text = "What do you see here?"
+    if image:
+        try:
+            image = llm.normalize_image(image)
+        except ValueError as e:
+            return {"error": str(e)}
+    res = agent.run_turn(text, mode=config.SETTINGS["mode"], image=image or None)
+    res["spoken"] = voice.clean_for_speech(res.get("reply") or "")[0]
     res["tts_engine"] = config.SETTINGS["tts_engine"]
-    if body.get("speak", True) and not res["pending"]:
-        voice.speak(res["reply"])
+    res["style"] = config.SETTINGS["style"]
+    # Edge and browser audio play in the page. The server speaker is only for an explicit termux engine.
+    if body.get("speak", True) and not res.get("pending") and config.SETTINGS["tts_engine"] == "termux":
+        voice.speak(res.get("reply") or "")
     return res
 
 
@@ -74,16 +94,63 @@ def stt(body: dict):
 
 @app.post("/api/tts")
 def tts(body: dict):
-    wav = voice.synth_piper(body.get("text", ""))
-    if wav is None:
-        return JSONResponse({"error": "piper not configured"}, status_code=404)
-    return Response(wav, media_type="audio/wav")
+    engine = body.get("engine") or config.SETTINGS["tts_engine"]
+    text = body.get("text") or ""
+    if engine == "piper":
+        wav = voice.synth_piper(text)
+        if wav is None:
+            return JSONResponse({"error": "piper not configured"}, status_code=404)
+        return Response(wav, media_type="audio/wav")
+    mp3 = voice.synth_edge(text, body.get("voice"))
+    if not mp3:
+        return JSONResponse({"error": "edge-tts unavailable"}, status_code=404)
+    return Response(mp3, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/stop")
 def stop(body: dict):
     voice.stop()
     return {"ok": True}
+
+
+@app.get("/api/voice/status")
+def voice_status():
+    return {"speaking": voice.speaking(), "tts_engine": config.SETTINGS["tts_engine"],
+            "tts_voice": voice.resolve_voice(), "voices": list(voice.VOICES),
+            "stt_engine": config.SETTINGS["stt_engine"]}
+
+
+@app.post("/api/tts/speak")
+def tts_speak(body: dict):
+    # Live mode falls back here when the browser has no speech synthesis. Code and paths are stripped.
+    voice.speak(body.get("text") or "", force=True)
+    return {"ok": True, "speaking": voice.speaking()}
+
+
+@app.post("/api/stt/audio")
+def stt_audio(body: dict):
+    if not (body.get("audio") or "").strip():
+        return JSONResponse({"error": "empty audio"}, status_code=400)
+    try:
+        return {"text": voice.transcribe_audio(body.get("audio") or "", body.get("mime") or "audio/webm")}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.get("/api/screen")
+def screen_info():
+    backend, note = llm.vision_backend()
+    return {"vision": bool(backend), "backend": backend, "note": note}
+
+
+@app.post("/api/screen")
+def screen(body: dict):
+    if not (body.get("image") or "").strip():
+        return {"error": "no image"}
+    body = dict(body)
+    if not (body.get("message") or "").strip():
+        body["message"] = "What do you see on my screen?"
+    return chat(body)
 
 
 @app.get("/api/status")
@@ -96,8 +163,10 @@ def status():
 
 @app.post("/api/settings")
 def settings(body: dict):
-    allowed = {"mode": {"auto", "local", "cloud"}, "tts_engine": {"termux", "piper", "browser"},
-               "stt_engine": {"termux", "whisper"}}
+    allowed = {"mode": {"auto", "local", "cloud"},
+               "tts_engine": {"edge", "browser", "piper", "termux"},
+               "tts_voice": set(voice.VOICES),
+               "stt_engine": {"termux", "whisper"}, "style": set(STYLES)}
     for k, ok in allowed.items():
         if body.get(k) in ok:
             config.SETTINGS[k] = body[k]
@@ -126,6 +195,51 @@ def tasks():
 def new_task(body: dict):
     goal = (body.get("goal") or "").strip()
     return {"id": jobs.enqueue(goal)} if goal else {"error": "empty goal"}
+
+
+@app.get("/api/smarthome/devices")
+def smarthome_devices():
+    return {"devices": smarthome.public_devices()}
+
+
+@app.post("/api/smarthome/discover")
+def smarthome_discover(body: dict):
+    return smarthome.discover(include_secrets=False)
+
+
+@app.get("/api/vault/status")
+def vault_status():
+    return _nostore(vault.status())
+
+
+@app.post("/api/vault/unlock")
+def vault_unlock(body: dict):
+    return _nostore(vault.unlock(body.get("password") or ""))
+
+
+@app.post("/api/vault/lock")
+def vault_lock(body: dict):
+    return _nostore(vault.lock())
+
+
+@app.post("/api/vault/entries")
+def vault_entries(body: dict):
+    return _nostore(vault.list_entries(body.get("q") or ""))
+
+
+@app.post("/api/vault/save")
+def vault_save(body: dict):
+    return _nostore(vault.save_entry(body))
+
+
+@app.post("/api/vault/delete")
+def vault_delete(body: dict):
+    return _nostore(vault.delete_entry(body.get("id") or ""))
+
+
+@app.post("/api/vault/generate")
+def vault_generate(body: dict):
+    return _nostore({"password": vault.generate(body.get("length") or 20)})
 
 
 if __name__ == "__main__":

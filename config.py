@@ -6,16 +6,45 @@ ROOT = pathlib.Path(__file__).parent.resolve()
 HOME = pathlib.Path.home().resolve()
 
 
-def _load_env():
-    f = ROOT / ".env"
-    if not f.exists():
-        return
-    for line in f.read_text().splitlines():
+def _parse_env_value(raw):
+    """Unquote a value and drop unquoted inline comments. `KEY= # note` is empty."""
+    v = raw.strip()
+    if not v or v[0] == "#":
+        return ""
+    if v[0] in "\"'":
+        end = v.find(v[0], 1)
+        if end != -1:
+            return v[1:end]
+    if "#" in v:
+        v = v.split("#", 1)[0].rstrip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        return v[1:-1]
+    return v
+
+
+def _parse_env_text(text):
+    """Later assignments win. Returns only keys defined in this text."""
+    out = {}
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        k = k.strip()
+        if k:
+            out[k] = _parse_env_value(v)
+    return out
+
+
+def _load_env(path=None):
+    """Fill os.environ from a .env file. Real process env wins; later file lines override earlier ones."""
+    f = pathlib.Path(path) if path else ROOT / ".env"
+    if not f.exists():
+        return
+    preexisting = set(os.environ)
+    for k, v in _parse_env_text(f.read_text()).items():
+        if k not in preexisting:
+            os.environ[k] = v
 
 
 _load_env()
@@ -59,10 +88,35 @@ def cloud_config():
 # Mutable runtime settings (changed from the UI).
 SETTINGS = {
     "mode": env("LUMI_MODE", "auto"),          # auto | local | cloud
-    "tts_engine": env("TTS_ENGINE", "termux"),  # termux | piper | browser
+    "tts_engine": env("TTS_ENGINE", "edge"),    # edge | browser | piper | termux
+    "tts_voice": env("TTS_VOICE", "en-US-AvaNeural"),
     "stt_engine": env("STT_ENGINE", "termux"),  # termux | whisper
     "style": "default",                         # default | coding | brainstorm | brief
 }
 MAX_STEPS_COMPLEX = 15
 MAX_STEPS_SIMPLE = 6
 OUTPUT_DIR = pathlib.Path(env("LUMI_OUTPUT_DIR", str(HOME / "lumi-output")))
+
+
+def _int(key, default):
+    try:
+        return int(env(key, str(default)))
+    except ValueError:
+        return default
+
+
+def _float(key, default):
+    try:
+        return float(env(key, str(default)))
+    except ValueError:
+        return default
+
+
+WORKER_NICE = _int("LUMI_WORKER_NICE", 10)
+WORKER_OOM_SCORE = _int("LUMI_WORKER_OOM_SCORE", 500)
+MAIN_OOM_SCORE = _int("LUMI_MAIN_OOM_SCORE", 0)
+WORKER_MIN_FREE_MB = _int("LUMI_WORKER_MIN_FREE_MB", 400)
+WORKER_MAX_RSS_MB = _int("LUMI_WORKER_MAX_RSS_MB", 700)
+WORKER_MAX_ATTEMPTS = _int("LUMI_WORKER_MAX_ATTEMPTS", 3)
+WORKER_POLL_SEC = _float("LUMI_WORKER_POLL_SEC", 2)
+WORKER_HANG_SEC = _int("LUMI_WORKER_HANG_SEC", 180)
