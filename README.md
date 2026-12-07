@@ -2,6 +2,8 @@
 
 Private voice-first phone assistant for Termux (Android, ARM64). Offline-first with a local GGUF model, persistent memory, phone tools, and an optional smart router to a cloud model using **your own** API key. No subscription needed.
 
+For the standalone Android video-upscaling benchmark, see [bench/npu-upscale](bench/npu-upscale/README.md).
+
 ## Features
 - **Local model**: llama.cpp `llama-server` (or Ollama) with Llama-3.2-3B / Qwen2.5-7B Q4_K_M, native tool calling (plus a JSON-in-text fallback for small models).
 - **Smart router**: quick asks stay local; complex ones (research, coding, drafting, multi-step planning) go to the cloud model (OpenRouter / Gemini / Groq / OpenAI / Anthropic) with a **Plan -> Execute -> Verify** loop, up to 15 tool steps. Falls back to local if the cloud is offline or fails. Force a mode from the UI switcher.
