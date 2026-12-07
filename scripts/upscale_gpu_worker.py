@@ -17,6 +17,10 @@ _lock_file = None
 MP4_COPY_AUDIO_CODECS = {"aac", "mp3", "ac3", "eac3", "alac"}
 
 
+class WorkerError(Exception):
+    pass
+
+
 def _disconnect():
     global _child
     while os.read(0, 4096):
@@ -38,11 +42,11 @@ def run(args, capture=False):
     global _child
     _child = subprocess.Popen(args, start_new_session=True,
                               pass_fds=(_lock_file.fileno(),),
-                              stdout=subprocess.PIPE if capture else None,
-                              stderr=subprocess.PIPE if capture else None)
-    out, err = _child.communicate()
+                              stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                              stderr=None)
+    out, _ = _child.communicate()
     if _child.returncode:
-        raise RuntimeError(f"{args[0]} failed: {(err or b'').decode(errors='replace')[-1000:]}")
+        raise WorkerError(f"{args[0]} failed (exit status {_child.returncode})")
     return (out or b"").decode()
 
 
@@ -73,23 +77,23 @@ def main():
     parser.add_argument("--model-dir", default="/opt/realesrgan/models")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.model):
-        raise ValueError("Invalid model name")
+        raise WorkerError("Invalid model name")
     if args.model in {"realesrgan-x4plus", "realesrgan-x4plus-anime", "realesrnet-x4plus"} and args.scale != 4:
-        raise ValueError("This model requires scale 4")
+        raise WorkerError("This model requires scale 4")
     if not os.path.isabs(args.model_dir):
-        raise ValueError("Model directory must be absolute")
+        raise WorkerError("Model directory must be absolute")
     root = Path(args.directory)
     _lock_file = (root / ".gpu-worker.lock").open("a+b")
     try:
         fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
-        raise RuntimeError("Remote GPU job is still running") from exc
+        raise WorkerError("Remote GPU job is still running") from exc
     threading.Thread(target=_disconnect, daemon=True).start()
     if args.operation == "chunk":
         if not Path(args.model_dir).is_dir():
-            raise ValueError("Model directory does not exist")
+            raise WorkerError("Model directory does not exist")
         if args.clip is None or args.chunk is None or min(args.clip, args.chunk) < 0:
-            raise ValueError("Invalid chunk")
+            raise WorkerError("Invalid chunk")
         src = root / f"clip-{args.clip:04d}" / f"chunk-{args.chunk:05d}.mkv"
         folder = src.parent
         frames = folder / f"frames-{args.chunk:05d}"
@@ -102,7 +106,7 @@ def main():
         enlarged.mkdir()
         fps = args.fps or ""
         if not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", fps):
-            raise ValueError("Invalid frame rate")
+            raise WorkerError("Invalid frame rate")
         output = folder / f"up-{args.chunk:05d}.mp4"
         partial = folder / f"up-{args.chunk:05d}.partial.mp4"
         run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0",
@@ -110,7 +114,7 @@ def main():
         run(["realesrgan-ncnn-vulkan", "-i", str(frames), "-o", str(enlarged),
              "-n", args.model, "-m", args.model_dir, "-s", str(args.scale), "-f", "png"])
         if len(list(frames.glob("*.png"))) != len(list(enlarged.glob("*.png"))) or not list(enlarged.glob("*.png")):
-            raise RuntimeError("Upscaled frame count does not match input")
+            raise WorkerError("Upscaled frame count does not match input")
         run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", fps,
              "-i", str(enlarged / "%08d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p",
              "-crf", "18", str(partial)])
@@ -119,12 +123,12 @@ def main():
         shutil.rmtree(enlarged)
     else:
         if not args.clips or args.clips < 1:
-            raise ValueError("Invalid clip count")
+            raise WorkerError("Invalid clip count")
         if not args.counts or not re.fullmatch(r"[1-9][0-9]*(?:,[1-9][0-9]*)*", args.counts):
-            raise ValueError("Invalid expected chunk counts")
+            raise WorkerError("Invalid expected chunk counts")
         counts = [int(x) for x in args.counts.split(",")]
         if len(counts) != args.clips:
-            raise ValueError("Chunk count does not match clip count")
+            raise WorkerError("Chunk count does not match clip count")
         clips = []
         video_durations = []
         dimensions = None
@@ -144,7 +148,7 @@ def main():
             chunks = sorted(folder.glob("up-[0-9][0-9][0-9][0-9][0-9].mp4"))
             expected = [folder / f"up-{n:05d}.mp4" for n in range(counts[i])]
             if chunks != expected:
-                raise ValueError("Missing or unexpected upscaled chunks")
+                raise WorkerError("Missing or unexpected upscaled chunks")
             for chunk in chunks:
                 info = video_info(chunk)
                 shape = (info["width"], info["height"], info["codec_name"],
@@ -152,7 +156,7 @@ def main():
                 if dimensions is None:
                     dimensions = shape
                 if shape != dimensions:
-                    raise ValueError("All clips must have compatible dimensions and frame rates")
+                    raise WorkerError("All clips must have compatible dimensions and frame rates")
             listing = folder / "chunks.txt"
             listing.write_text("".join(f"file '{p.name}'\n" for p in chunks))
             video = folder / "joined.mp4"
@@ -182,7 +186,7 @@ def main():
         if args.blend and len(clips) > 1:
             durations = video_durations
             if any(d <= 1 for d in durations):
-                raise ValueError("Clips must be longer than the one-second blend")
+                raise WorkerError("Clips must be longer than the one-second blend")
             command = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
             for clip in clips:
                 command += ["-i", str(clip)]
@@ -211,4 +215,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except WorkerError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+    except Exception:
+        print("GPU worker failed; check host configuration.", file=sys.stderr)
+        sys.exit(1)

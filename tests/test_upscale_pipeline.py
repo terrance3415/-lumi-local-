@@ -1,5 +1,6 @@
 import json
 import hashlib
+import io
 import ctypes
 import errno
 import fcntl
@@ -103,6 +104,13 @@ class PipelineFixtures(unittest.TestCase):
                                         "-show_entries", "stream=codec_name", "-of", "json",
                                         str(SCRATCH / "result.mp4")).stdout)
         self.assertEqual(probe["streams"][0]["codec_name"], "aac")
+
+    def test_remote_unexpected_errors_do_not_emit_tracebacks(self):
+        error = self.remote("chunk", SCRATCH / "private-missing-path", "--clip", 0,
+                            "--chunk", 0, "--fps", "5/1", success=False)
+        self.assertIn("GPU worker failed", error)
+        self.assertNotIn("Traceback", error)
+        self.assertNotIn("private-missing-path", error)
 
     def test_compatible_aac_is_copied(self):
         folder = self.fixture(0, True)
@@ -273,6 +281,32 @@ class PipelineFixtures(unittest.TestCase):
 
 
 class SafetyTests(unittest.TestCase):
+    def test_subprocess_stderr_is_local_only_not_in_job_payload(self):
+        import memory
+        import worker
+        import upscale_queue as queue
+
+        SCRATCH.mkdir()
+        self.addCleanup(shutil.rmtree, SCRATCH)
+        source = SCRATCH / "film.mp4"
+        source.touch()
+        diagnostics = io.StringIO()
+        secret = "PRIVATE-REMOTE-PATH-AND-CREDENTIAL"
+        command = [sys.executable, "-c",
+                   f"import sys; sys.stderr.write('x'*8000+'Traceback: {secret}'); sys.exit(9)"]
+        with patch.object(memory, "DB", SCRATCH / "queue.db"), \
+             patch.object(worker, "write_heartbeat"), patch("sys.stderr", diagnostics):
+            job = queue.create_job(str(source))
+            with patch.object(pipeline, "run", side_effect=lambda fid: pipeline._run(fid, command)):
+                self.assertEqual(worker._process_upscale(), "queued")
+            stored = queue.get_job(job["id"])
+        exposed = json.dumps(stored)
+        self.assertNotIn(secret, exposed)
+        self.assertNotIn("Traceback", exposed)
+        self.assertIn("subprocess failed (exit status 9)", exposed)
+        self.assertIn(secret, diagnostics.getvalue())
+        self.assertLess(len(diagnostics.getvalue()), 4200)
+
     def test_rejects_timestamp_drift_and_nonzero_start(self):
         info = {"streams": [{"codec_type": "video", "avg_frame_rate": "30/1",
                               "r_frame_rate": "30/1", "start_time": "0"}]}

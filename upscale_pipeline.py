@@ -109,6 +109,7 @@ def _timeout(name, default):
 
 def _run(film_id, argv, keep_stdin=False, timeout=None):
     _check(film_id)
+    program = argv[0] if argv[0] in {"ffmpeg", "ffprobe", "rsync", "ssh"} else "subprocess"
     if timeout is None:
         if argv[0] == "rsync":
             timeout = _timeout("LUMI_UPSCALE_TRANSFER_TIMEOUT", 21600)
@@ -120,7 +121,8 @@ def _run(film_id, argv, keep_stdin=False, timeout=None):
     proc = subprocess.Popen([sys.executable, str(SUPERVISOR), str(lock_fd), *argv],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             start_new_session=True, pass_fds=(lock_fd,) if lock_fd >= 0 else ())
-    buffers = [bytearray(), bytearray()]
+    output = bytearray()
+    diagnostics = bytearray()
     threads = []
     def drain(stream, buffer, limit):
         while True:
@@ -130,10 +132,12 @@ def _run(film_id, argv, keep_stdin=False, timeout=None):
                 return
             if not data:
                 return
+            if buffer is None:
+                continue
             buffer.extend(data)
             if limit and len(buffer) > limit:
                 del buffer[:-limit]
-    for stream, buffer, limit in zip((proc.stdout, proc.stderr), buffers, (None, 1024 * 1024)):
+    for stream, buffer, limit in ((proc.stdout, output, None), (proc.stderr, diagnostics, 4096)):
         thread = threading.Thread(target=drain, args=(stream, buffer, limit), daemon=True)
         thread.start()
         threads.append(thread)
@@ -141,17 +145,16 @@ def _run(film_id, argv, keep_stdin=False, timeout=None):
         deadline = time.monotonic() + timeout
         while proc.poll() is None:
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"{argv[0]} exceeded {timeout} seconds")
+                raise TimeoutError(f"{program} exceeded {timeout} seconds")
             time.sleep(0.25)
             _check(film_id)
         proc.stdin.close()
         for thread in threads:
             thread.join()
-        out, err = buffers
         _check(film_id)
         if proc.returncode:
-            raise RuntimeError(f"{argv[0]} failed: {err.decode(errors='replace')[-2000:]}")
-        return out.decode(errors="replace")
+            raise RuntimeError(f"{program} failed (exit status {proc.returncode})")
+        return output.decode(errors="replace")
     except BaseException:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -164,6 +167,13 @@ def _run(film_id, argv, keep_stdin=False, timeout=None):
             proc.stdin.close()
         for thread in threads:
             thread.join(timeout=5)
+        if diagnostics:
+            text = diagnostics.decode(errors="replace")
+            text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+            try:
+                print(f"[upscale {program} stderr] {text}", file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                pass
         raise
     finally:
         proc.stdout.close()

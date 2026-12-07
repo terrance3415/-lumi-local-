@@ -128,6 +128,11 @@ files: if a remote orphan holds its lock, inspect the GPU host and stop only
 the confirmed orphan before retrying. Lock contention follows the normal
 retry and backoff policy.
 
+For subprocess failures, the UI/API reports a safe program name and exit
+status or timeout. Bounded stderr diagnostics go to the worker's stderr,
+normally local `logs/worker.log`. The log may contain file paths or other
+sensitive details; protect it and review and redact it before sharing.
+
 For automation, the local API accepts `POST /api/upscale/jobs` with JSON such
 as `{"paths": ["/path/to/film.mkv"], "blend": false}`. List with
 `GET /api/upscale/jobs`, inspect with `GET /api/upscale/jobs/{id}`, and
