@@ -15,7 +15,7 @@ select,button{font:inherit;color:var(--tx);background:#262b4a;border:0;border-ra
 .dot.on{background:var(--ok)}
 #row2{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#15192b;flex-wrap:wrap}
 #row2 select{flex:1;min-width:120px}
-#live.on,#screen.on,#vaultbtn.on{background:var(--me)}
+#live.on,#screen.on,#vaultbtn.on,#jobsbtn.on{background:var(--me)}
 #livebar{display:flex;gap:8px;align-items:center;padding:8px 12px}
 #livebar[hidden]{display:none}
 #livebar[data-phase="listening"]{background:#143226}
@@ -38,8 +38,12 @@ pre code{padding:0;background:none}
 #mic{width:72px;height:72px;border-radius:50%;background:var(--me);font-size:30px;padding:0;flex:none}
 #mic.rec{background:#d63c5a;animation:p 1s infinite}
 @keyframes p{50%{transform:scale(1.08)}}
-#side,#vault{display:none;padding:10px 12px;background:var(--card);font-size:14px;max-height:46vh;overflow:auto}
+#side,#vault,#upscale{display:none;padding:10px 12px;background:var(--card);font-size:14px;max-height:46vh;overflow:auto}
 #vault input{display:block;width:100%;margin:6px 0;background:#262b4a;border:0;border-radius:10px;padding:10px 12px;color:var(--tx);font:inherit}
+#upaths{display:block;width:100%;margin:6px 0;background:#262b4a;border:0;border-radius:10px;padding:10px 12px;color:var(--tx);font:inherit;resize:vertical}
+#uerr{color:#e6b35a;min-height:1.2em}
+.ujob{padding:8px 0;border-bottom:1px solid #2a3050;overflow-wrap:anywhere}
+.ujob button{margin:4px 4px 0 0}
 .vent{padding:8px 0;border-bottom:1px solid #2a3050}
 #verr{color:#e6b35a;font-size:13px;min-height:1.2em}
 .vpw{width:100%}
@@ -72,6 +76,7 @@ pre code{padding:0;background:none}
   <button id="live" type="button">Live</button>
   <button id="screen" type="button">Screen</button>
   <button id="vaultbtn" type="button">Vault</button>
+  <button id="jobsbtn" type="button" aria-controls="upscale" aria-expanded="false">Jobs</button>
 </div>
 <div id="livebar" hidden data-phase="idle">
   <span id="pulse"></span>
@@ -97,6 +102,14 @@ pre code{padding:0;background:none}
     <button id="vgen" type="button">Generate</button>
     <button id="vsave" type="button">Save</button>
   </div>
+</div>
+<div id="upscale">
+  <label for="upaths">Video folder or ordered clip paths (one per line; combined into one film)</label>
+  <textarea id="upaths" rows="3" placeholder="/path/to/videos or /path/to/film.mp4"></textarea>
+  <label><input id="ublend" type="checkbox"> Blend</label>
+  <button id="ucreate" type="button">Queue upscale</button>
+  <div id="uerr" role="status"></div>
+  <div id="ulist"></div>
 </div>
 <div id="chat"></div>
 <div id="bar">
@@ -411,6 +424,7 @@ async function toggleVault(){
   $('vault').style.display=open?'block':'none';
   $('vaultbtn').classList.toggle('on',open);
   if(!open)return;
+  closeUpscale();
   $('side').style.display='none';
   const st=await api('/api/vault/status');
   showUnlocked(!!st.unlocked);
@@ -445,6 +459,66 @@ $('vsave').onclick=async()=>{
   vedit='';['vsite','vuser','vpass','vnotes'].forEach(id=>$(id).value='');
   $('vpass').type='password';$('verr').textContent='Saved.';loadEntries();
 };
+let upscaleTimer=null,upscaleLoading=false;
+function closeUpscale(){
+  $('upscale').style.display='none';$('jobsbtn').classList.remove('on');
+  $('jobsbtn').setAttribute('aria-expanded','false');
+  clearInterval(upscaleTimer);upscaleTimer=null;
+}
+async function loadUpscale(){
+  if(upscaleLoading)return;
+  upscaleLoading=true;
+  try{
+    const jobs=await api('/api/upscale/jobs');
+    if(!Array.isArray(jobs))throw new Error(jobs.error||'Could not load jobs.');
+    const list=$('ulist');list.replaceChildren();
+    if(!jobs.length){list.textContent='No upscale jobs yet.';return;}
+    jobs.forEach(job=>{
+      const d=document.createElement('div');d.className='ujob';
+      const title=document.createElement('b');title.textContent=`Job ${job.id} — ${job.status}`;
+      d.appendChild(title);
+      const films=job.films||[];
+      films.forEach(f=>{
+        const row=document.createElement('div');
+        const progress=Math.round(Math.max(0,Math.min(1,Number(f.progress)||0))*100);
+        row.textContent=`${f.path} — ${f.status}${f.stage?' · '+f.stage:''} · ${progress}%`
+          +(f.output?' · Output: '+f.output:'')+(f.error?' · Error: '+f.error:'');
+        d.appendChild(row);
+      });
+      const states=films.map(f=>f.status);
+      [['pause',['queued','running']],['resume',['paused']],['cancel',['queued','running','paused']],['retry',['failed']]].forEach(([action,allowed])=>{
+        if(!states.some(s=>allowed.includes(s)))return;
+        const b=document.createElement('button');b.type='button';b.textContent=action[0].toUpperCase()+action.slice(1);
+        b.onclick=async()=>{
+          b.disabled=true;
+          try{const r=await api('/api/upscale/jobs/'+encodeURIComponent(job.id)+'/'+action,{});if(r.error)throw new Error(r.error);$('uerr').textContent='';await loadUpscale();}
+          catch(e){$('uerr').textContent=e.message||String(e);}
+          finally{b.disabled=false;}
+        };
+        d.appendChild(b);
+      });
+      list.appendChild(d);
+    });
+  }catch(e){$('uerr').textContent=e.message||String(e);}
+  finally{upscaleLoading=false;}
+}
+$('jobsbtn').onclick=()=>{
+  if($('upscale').style.display==='block'){closeUpscale();return;}
+  $('side').style.display='none';$('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  $('upscale').style.display='block';$('jobsbtn').classList.add('on');$('jobsbtn').setAttribute('aria-expanded','true');
+  loadUpscale();upscaleTimer=setInterval(loadUpscale,2000);
+};
+$('ucreate').onclick=async()=>{
+  const paths=$('upaths').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!paths.length){$('uerr').textContent='Enter a folder or at least one video path.';return;}
+  $('ucreate').disabled=true;
+  try{
+    const r=await api('/api/upscale/jobs',{paths:paths.length===1?paths[0]:paths,blend:$('ublend').checked});
+    if(r.error)throw new Error(r.error);
+    $('upaths').value='';$('uerr').textContent='Queued.';await loadUpscale();
+  }catch(e){$('uerr').textContent=e.message||String(e);}
+  finally{$('ucreate').disabled=false;}
+};
 function refresh(s){
   $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
   $('mode').value=s.settings.mode;
@@ -455,6 +529,7 @@ function refresh(s){
 $('menu').onclick=async()=>{
   const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
   $('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closeUpscale();
   const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
   const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
   s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>

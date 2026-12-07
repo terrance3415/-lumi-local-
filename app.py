@@ -12,6 +12,7 @@ import llm
 import memory
 import smarthome
 import tools
+import upscale_queue
 import vault
 import voice
 from styles import STYLES
@@ -195,6 +196,45 @@ def tasks():
 def new_task(body: dict):
     goal = (body.get("goal") or "").strip()
     return {"id": jobs.enqueue(goal)} if goal else {"error": "empty goal"}
+
+
+@app.get("/api/upscale/jobs")
+def upscale_jobs():
+    return _nostore(upscale_queue.list_jobs())
+
+
+@app.post("/api/upscale/jobs")
+def new_upscale_job(body: dict):
+    paths = body.get("paths")
+    blend = body.get("blend", False)
+    if not isinstance(blend, bool):
+        return _nostore({"error": "blend must be a boolean"}, 400)
+    if not (isinstance(paths, str) and paths.strip()) and not (
+        isinstance(paths, list) and paths and all(isinstance(p, str) and p.strip() for p in paths)
+    ):
+        return _nostore({"error": "paths must be a folder or a non-empty list of paths"}, 400)
+    try:
+        return _nostore(upscale_queue.create_job(paths, blend=blend), 201)
+    except ValueError as e:
+        return _nostore({"error": str(e)}, 400)
+
+
+@app.get("/api/upscale/jobs/{job_id}")
+def upscale_job(job_id: str):
+    job = upscale_queue.get_job(job_id)
+    return _nostore(job) if job is not None else _nostore({"error": "job not found"}, 404)
+
+
+@app.post("/api/upscale/jobs/{job_id}/{action}")
+def control_upscale_job(job_id: str, action: str):
+    if action not in {"pause", "resume", "cancel", "retry"}:
+        return _nostore({"error": "invalid action"}, 400)
+    try:
+        return _nostore(upscale_queue.control_job(job_id, action))
+    except KeyError:
+        return _nostore({"error": "job not found"}, 404)
+    except ValueError as e:
+        return _nostore({"error": str(e)}, 409)
 
 
 @app.get("/api/smarthome/devices")
