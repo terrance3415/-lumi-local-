@@ -459,6 +459,7 @@ async function loadEntries(){
 }
 async function toggleVault(){
   const open=$('vault').style.display!=='block';
+  closePayments();
   $('vault').style.display=open?'block':'none';
   $('vaultbtn').classList.toggle('on',open);
   if(!open)return;
@@ -542,7 +543,7 @@ async function loadUpscale(){
 }
 $('jobsbtn').onclick=()=>{
   if($('upscale').style.display==='block'){closeUpscale();return;}
-  $('side').style.display='none';$('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closePayments();$('side').style.display='none';$('vault').style.display='none';$('vaultbtn').classList.remove('on');
   $('upscale').style.display='block';$('jobsbtn').classList.add('on');$('jobsbtn').setAttribute('aria-expanded','true');
   loadUpscale();upscaleTimer=setInterval(loadUpscale,2000);
 };
@@ -586,7 +587,7 @@ $('paybtn').onclick=()=>{
 $('paycreate').onclick=async()=>{
   if(paymentBusy)return;
   const raw=$('payamount').value.trim();
-  if(!/^\\d+(?:\\.\\d{1,2})?$/.test(raw)){ $('payresult').textContent='Enter a valid USD amount, such as 25.00.';return; }
+  if(!/^\d+(?:\.\d{1,2})?$/.test(raw)){ $('payresult').textContent='Enter a valid USD amount, such as 25.00.';return; }
   const amount=Math.round(Number(raw)*100),description=$('paydescription').value.trim();
   if(!Number.isSafeInteger(amount)||amount<=0||!description){$('payresult').textContent='Enter a positive amount and a description.';return;}
   if(!$('payconfirm').checked){$('payresult').textContent='Check the approval box for this exact test payment first.';return;}
@@ -607,7 +608,7 @@ $('paycreate').onclick=async()=>{
 }
 $('menu').onclick=async()=>{
   const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
-  $('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closePayments();$('vault').style.display='none';$('vaultbtn').classList.remove('on');
   closeUpscale();
   const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
   const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
