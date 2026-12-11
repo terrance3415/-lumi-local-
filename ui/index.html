@@ -197,8 +197,15 @@ async function api(path,body){
   if(r.status===401&&data.error==='authentication_required')showAuthLock(true);
   return data;
 }
-let authInfo={enabled:false,authenticated:false,passkey_enrolled:false};
-function b64u(bytes){let s='';new Uint8Array(bytes).forEach(b=>s+=String.fromCharCode(b));return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}
+let authInfo={enabled:false,authenticated:false,passkey_enrolled:false},authIdleTimer=null;
+function resetAuthIdle(){
+  clearTimeout(authIdleTimer);
+  if(authInfo.enabled&&authInfo.authenticated){
+    authIdleTimer=setTimeout(async()=>{await api('/api/auth/logout',{});await refreshAuth();},Math.max(60,authInfo.timeout_seconds||900)*1000);
+  }
+}
+['pointerdown','keydown','touchstart','wheel'].forEach(name=>document.addEventListener(name,resetAuthIdle,{passive:true}));
+function b64u(bytes){let s='';new Uint8Array(bytes).forEach(b=>s+=String.fromCharCode(b));return btoa(s).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');}
 function fromB64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
 function credentialJSON(c){
   const out={id:c.id,rawId:b64u(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),response:{}};
@@ -215,6 +222,7 @@ async function refreshAuth(){
   $('authpasskey').hidden=!authInfo.enabled||!authInfo.authenticated||authInfo.passkey_enrolled;
   $('authlocknow').hidden=!authInfo.enabled||!authInfo.authenticated;
   if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
+  resetAuthIdle();
 }
 async function setAuthPin(){
   const pin=$('authpin').value;
