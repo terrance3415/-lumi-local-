@@ -51,3 +51,61 @@ def test_manager_rejects_unimplemented_capabilities(tmp_path: Path):
             connector_id="bad", display_name="Bad",
             capabilities=frozenset({"job_control"}),
         ), MasterFNKReadOnlyAdapter(tmp_path))
+
+
+from datetime import datetime, timedelta, timezone
+
+from connectors import EventsResultsPort
+from connectors.adapters.chime_watcher import ChimeWatcherAdapter, SessionToken
+
+
+class _FakeTokenBroker:
+    def __init__(self, token=None):
+        self.token = token or SessionToken("temporary-test-token", datetime.now(timezone.utc) + timedelta(minutes=2))
+        self.services = []
+
+    def acquire(self, service):
+        self.services.append(service)
+        return self.token
+
+
+class _FakeChimeClient:
+    def __init__(self):
+        self.calls = []
+
+    def list_events(self, *, access_token, after=None):
+        self.calls.append(("list_events", access_token, after))
+        from connectors import ConnectorEvent
+        return [ConnectorEvent("evt-1", "account_activity", {"read_only": True})]
+
+    def get_result(self, *, access_token, result_id):
+        self.calls.append(("get_result", access_token, result_id))
+        from connectors import ResourceContent
+        return ResourceContent(result_id, b"read-only-result", "application/octet-stream")
+
+
+def test_chime_watcher_is_events_results_only_and_uses_fresh_service_token():
+    broker = _FakeTokenBroker()
+    client = _FakeChimeClient()
+    adapter = ChimeWatcherAdapter(broker, client)
+
+    assert isinstance(adapter, EventsResultsPort)
+    assert adapter.list_events(after="cursor-1")[0].event_id == "evt-1"
+    assert adapter.get_result("result-1").content == b"read-only-result"
+    assert broker.services == ["chime", "chime"]
+    assert [call[0] for call in client.calls] == ["list_events", "get_result"]
+    assert all(call[1] == "temporary-test-token" for call in client.calls)
+    assert not hasattr(adapter, "send_payment")
+    assert not hasattr(adapter, "transfer")
+    assert not hasattr(adapter, "update_account")
+
+
+def test_chime_watcher_rejects_expired_or_naive_session_tokens():
+    client = _FakeChimeClient()
+    expired = SessionToken("expired-token", datetime.now(timezone.utc) - timedelta(seconds=1))
+    with pytest.raises(PermissionError):
+        ChimeWatcherAdapter(_FakeTokenBroker(expired), client).list_events()
+    naive = SessionToken("naive-token", datetime.now() + timedelta(minutes=2))
+    with pytest.raises(ValueError):
+        ChimeWatcherAdapter(_FakeTokenBroker(naive), client).list_events()
+    assert client.calls == []
