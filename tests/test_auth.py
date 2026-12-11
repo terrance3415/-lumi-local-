@@ -2,6 +2,9 @@
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
+
+import config
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,6 +53,20 @@ class AuthTests(unittest.TestCase):
         self.assertTrue(auth.is_authenticated(token))
         auth.clear_session(token)
         self.assertFalse(auth.is_authenticated(token))
+
+
+    def test_passkey_registration_requests_platform_user_verification(self):
+        request = SimpleNamespace(headers={"host": f"localhost:{config.PORT}"})
+        options = auth.registration_options(request)
+        self.assertEqual(options["rp"]["id"], "localhost")
+        selection = options["authenticatorSelection"]
+        self.assertEqual(selection["authenticatorAttachment"], "platform")
+        self.assertEqual(selection["userVerification"], "required")
+
+    def test_passkeys_require_localhost_origin(self):
+        request = SimpleNamespace(headers={"host": f"127.0.0.1:{config.PORT}"})
+        with self.assertRaisesRegex(ValueError, "localhost"):
+            auth.registration_options(request)
 
     def test_disabled_by_default_until_owner_sets_pin(self):
         self.assertFalse(auth.enabled())
