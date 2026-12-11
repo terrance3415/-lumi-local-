@@ -17,6 +17,7 @@ import tools
 import upscale_queue
 import vault
 import voice
+import auth
 from styles import STYLES
 from connectors.adapters import StripeCheckoutAdapter, StripeError
 from connectors import PaymentApproval
@@ -46,7 +47,82 @@ async def guard(request: Request, call_next):
         origin = request.headers.get("origin")
         if (origin and origin not in ORIGINS) or "application/json" not in request.headers.get("content-type", ""):
             return JSONResponse({"error": "forbidden"}, status_code=403)
+    public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
+                    "/api/auth/passkey/options", "/api/auth/passkey/verify"}
+    if auth.enabled() and request.url.path.startsWith("/api/") and request.url.path not in public_paths:
+        if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
+            return JSONResponse({"error": "authentication_required"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
     return await call_next(request)
+
+
+
+def _auth_cookie(response, token):
+    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True,
+                        secure=False, samesite="strict", path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    return _nostore(auth.status(request.cookies.get(auth.COOKIE)))
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: dict):
+    result = auth.setup_pin(body.get("pin"))
+    if not result.get("ok"):
+        return _nostore(result, 400)
+    return _auth_cookie(_nostore({"ok": True, "authenticated": True}), auth.create_session())
+
+
+@app.post("/api/auth/login")
+def auth_login(body: dict, request: Request):
+    result = auth.login_pin(body.get("pin"), request.client.host if request.client else "local")
+    if not result.get("ok"):
+        return _nostore(result, 401)
+    token = result.pop("token")
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    auth.clear_session(request.cookies.get(auth.COOKIE))
+    response = _nostore({"ok": True})
+    response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
+    return response
+
+
+@app.post("/api/auth/passkey/options")
+def auth_passkey_options(request: Request):
+    if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
+        return _nostore({"error": "Unlock with your PIN before enrolling a passkey."}, 401)
+    try:
+        return _nostore(auth.registration_options(request))
+    except (ValueError, RuntimeError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.post("/api/auth/passkey/verify")
+def auth_passkey_verify(body: dict, request: Request):
+    try:
+        if body.get("action") == "register":
+            if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
+                return _nostore({"error": "Unlock with your PIN before enrolling a passkey."}, 401)
+            return _nostore(auth.verify_registration(request, body.get("credential") or {}))
+        if body.get("action") == "login":
+            result = auth.verify_authentication(request, body.get("credential") or {})
+            token = result.pop("token")
+            return _auth_cookie(_nostore(result), token)
+        return _nostore({"error": "Invalid passkey action."}, 400)
+    except Exception as exc:
+        return _nostore({"error": str(exc) or "Passkey verification failed."}, 400)
 
 
 @app.get("/")
