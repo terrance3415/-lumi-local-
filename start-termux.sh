@@ -27,6 +27,6 @@ case "${LOCAL_BACKEND:-llama}" in
     up http://127.0.0.1:11434/api/tags || { nohup ollama serve >logs/ollama.log 2>&1 & sleep 5; } ;;
 esac
 # Do not speak on startup. The page greeting is text only; audio starts after a real reply.
-(sleep 3; termux-open-url "http://127.0.0.1:${LUMI_PORT:-8765}" 2>/dev/null) &
-echo "Starting Lumi app on http://127.0.0.1:${LUMI_PORT:-8765}"
+(sleep 3; termux-open-url "http://localhost:${LUMI_PORT:-8765}" 2>/dev/null) &
+echo "Starting Lumi app on http://localhost:${LUMI_PORT:-8765}"
 exec python app.py
