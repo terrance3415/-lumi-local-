@@ -137,8 +137,9 @@ def _webauthn():
         from webauthn import (generate_registration_options, generate_authentication_options,
                               verify_registration_response, verify_authentication_response,
                               options_to_json)
-        from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, ResidentKeyRequirement,
-                                               UserVerificationRequirement, PublicKeyCredentialDescriptor)
+        from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, AuthenticatorAttachment,
+                                               ResidentKeyRequirement, UserVerificationRequirement,
+                                               PublicKeyCredentialDescriptor)
         return locals()
     except ImportError as exc:
         raise RuntimeError("Install the optional 'webauthn' package to use passkeys; PIN remains available.") from exc
@@ -163,6 +164,7 @@ def registration_options(request, user_name="owner"):
         rp_id=rp_id, rp_name=_RP_NAME, user_name=user_name,
         user_id=secrets.token_bytes(16),
         authenticator_selection=w["AuthenticatorSelectionCriteria"](
+            authenticator_attachment=w["AuthenticatorAttachment"].PLATFORM,
             resident_key=w["ResidentKeyRequirement"].PREFERRED,
             user_verification=w["UserVerificationRequirement"].REQUIRED),
     )
