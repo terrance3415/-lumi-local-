@@ -285,13 +285,13 @@ def status():
 
 @app.post("/api/settings")
 def settings(body: dict):
-    allowed = {"mode": {"auto", "local", "cloud"},
+    allowed = {"mode": {"auto", "local", "private_server", "cloud"},
                "tts_engine": {"edge", "browser", "piper", "termux"},
                "tts_voice": set(voice.VOICES),
                "stt_engine": {"termux", "whisper"}, "style": set(STYLES)}
     for k, ok in allowed.items():
         if body.get(k) in ok:
-            config.SETTINGS[k] = body[k]
+            config.SETTINGS[k] = config.normalize_mode(body[k]) if k == "mode" else body[k]
     if body.get("local_model"):
         config.LOCAL_MODEL = str(body["local_model"])
     return status()
