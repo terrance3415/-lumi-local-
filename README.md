@@ -9,10 +9,11 @@ For the standalone Android video-upscaling benchmark, see [bench/npu-upscale](be
 
 Lumi can protect its local API with a device passkey and a hashed PIN fallback.
 
-1. Start Lumi and open **http://localhost:8765** in Chrome on the phone. Use `localhost` (not the numeric 127.0.0.1 address) for WebAuthn's secure local relying-party origin.
-2. In the Security bar, choose a numeric PIN of at least six digits and select **Set PIN & enable lock**. The PIN is stored only as a PBKDF2-HMAC-SHA256 derived value with a random salt.
-3. Select **Enroll fingerprint / passkey** and follow Android's system prompt. Chrome uses the platform authenticator with user verification required; Android may ask for the device screen-lock credential if fingerprint is unavailable.
-4. Lumi protects its `/api/*` routes while the lock is enabled. `/health` remains available for local health checks. Sessions use HttpOnly, SameSite cookies and lock after inactivity (15 minutes by default).
+1. Install Python dependencies with `pip install -r requirements.txt`. On Termux, if the WebAuthn/cryptography dependency needs a source build, first run `pkg install rust clang openssl libffi`.
+2. Start Lumi and open **http://localhost:8765** in Chrome on the phone. Use `localhost` (not the numeric 127.0.0.1 address) for WebAuthn's secure local relying-party origin.
+3. In the Security bar, choose a numeric PIN of at least six digits and select **Set PIN & enable lock**. The PIN is stored only as a PBKDF2-HMAC-SHA256 derived value with a random salt.
+4. Select **Enroll fingerprint / passkey** and follow Android's system prompt. Chrome uses the platform authenticator with user verification required; Android may ask for the device screen-lock credential if fingerprint is unavailable.
+5. Lumi protects its `/api/*` routes while the lock is enabled. `/health` remains available for local health checks. Sessions use HttpOnly, SameSite cookies and lock after inactivity (15 minutes by default).
 
 Set `LUMI_AUTH_TIMEOUT_SECONDS` in `.env` to change the inactivity timeout. Authentication can be used with the PIN alone if WebAuthn is unavailable. The Android library module at `android/auth` exposes the native AndroidX BiometricPrompt flow for a future native host; the Termux/Chrome app uses WebAuthn directly.
 
