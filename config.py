@@ -61,6 +61,16 @@ PORT = int(env("LUMI_PORT", "8765"))
 LOCAL_URL = env("LOCAL_URL", "http://127.0.0.1:8080/v1")
 LOCAL_MODEL = env("LOCAL_MODEL", "local")
 
+PRIVATE_SERVER_URL = env("PRIVATE_SERVER_URL", "").rstrip("/")
+PRIVATE_SERVER_KEY = env("PRIVATE_SERVER_KEY", "")
+ALLOW_THIRD_PARTY_CLOUD = env("LUMI_ALLOW_THIRD_PARTY_CLOUD", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+def normalize_mode(value):
+    value = (value or "auto").strip().lower()
+    value = {"cloud": "private_server"}.get(value, value)
+    return value if value in {"local", "private_server", "auto"} else "auto"
+
+
 # provider: (base_url, key env var, default model, api style)
 PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "anthropic/claude-sonnet-4.5", "openai"),
@@ -87,7 +97,7 @@ def cloud_config():
 
 # Mutable runtime settings (changed from the UI).
 SETTINGS = {
-    "mode": env("LUMI_MODE", "auto"),          # auto | local | cloud
+    "mode": normalize_mode(env("LUMI_MODE", "auto")),  # auto | local | private_server
     "tts_engine": env("TTS_ENGINE", "edge"),    # edge | browser | piper | termux
     "tts_voice": env("TTS_VOICE", "en-US-AvaNeural"),
     "stt_engine": env("STT_ENGINE", "termux"),  # termux | whisper
