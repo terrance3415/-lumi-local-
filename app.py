@@ -68,6 +68,9 @@ def payment_config():
         "success_url_configured": bool(config.env("LUMI_STRIPE_SUCCESS_URL")),
         "cancel_url_configured": bool(config.env("LUMI_STRIPE_CANCEL_URL")),
         "webhook_configured": bool(config.env("STRIPE_WEBHOOK_SECRET")),
+        "payment_methods": ["card", "us_bank_account"],
+        "payment_links": True,
+        "payout_balance_read_only": True,
     })
 
 
@@ -79,6 +82,9 @@ def create_payment_checkout(body: dict):
     amount = body.get("amount_minor")
     currency = body.get("currency")
     description = body.get("description")
+    methods = body.get("payment_method_types", ["card", "us_bank_account"])
+    if not isinstance(methods, list) or not methods or any(m not in {"card", "us_bank_account"} for m in methods):
+        return _nostore({"error": "Choose card, US bank account, or both."}, 400)
     if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
         return _nostore({"error": "amount_minor must be a positive integer in cents/minor units."}, 400)
     if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
@@ -100,6 +106,7 @@ def create_payment_checkout(body: dict):
         description=description.strip(),
         approved_at=now,
         expires_at=now + 300,
+        payment_method_types=tuple(methods),
     )
     try:
         result = StripeCheckoutAdapter().create_checkout_session(
@@ -108,7 +115,7 @@ def create_payment_checkout(body: dict):
             description=description.strip(),
             success_url=success_url,
             cancel_url=cancel_url,
-            approval=approval,
+            approval=approval, payment_method_types=tuple(methods),
         )
         return _nostore({"checkout": result, "approval_expires_in_seconds": 300}, 201)
     except (StripeError, PermissionError, ValueError) as exc:
@@ -122,6 +129,66 @@ def payment_status(session_id: str):
         return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
     try:
         return _nostore(StripeCheckoutAdapter().get_payment_status(session_id))
+    except (StripeError, PermissionError, ValueError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.post("/api/payments/links")
+def create_payment_link(body: dict):
+    if body.get("confirm") is not True:
+        return _nostore({"error": "Explicit confirmation of this exact payment is required."}, 400)
+    amount = body.get("amount_minor")
+    currency = body.get("currency")
+    description = body.get("description")
+    customer_label = body.get("customer_label", "")
+    methods = body.get("payment_method_types", ["card", "us_bank_account"])
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        return _nostore({"error": "amount_minor must be a positive integer in cents/minor units."}, 400)
+    if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
+        return _nostore({"error": "currency must be a three-letter code."}, 400)
+    if not isinstance(description, str) or not description.strip() or len(description) > 500:
+        return _nostore({"error": "description must contain 1-500 characters."}, 400)
+    if not isinstance(customer_label, str) or len(customer_label) > 120:
+        return _nostore({"error": "customer_label must be 120 characters or fewer."}, 400)
+    if not isinstance(methods, list) or not methods or any(m not in {"card", "us_bank_account"} for m in methods):
+        return _nostore({"error": "Choose card, US bank account, or both."}, 400)
+    key = config.env("STRIPE_SECRET_KEY")
+    if not key or not key.startswith("sk_test_"):
+        return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
+    now = time.time()
+    approval = PaymentApproval(
+        approval_id=secrets.token_urlsafe(24), amount_minor=amount,
+        currency=currency.lower(), description=description.strip(),
+        approved_at=now, expires_at=now + 300, payment_method_types=tuple(methods),
+    )
+    try:
+        result = StripeCheckoutAdapter().create_payment_link(
+            amount_minor=amount, currency=currency.lower(), description=description.strip(),
+            approval=approval, customer_label=customer_label, payment_method_types=tuple(methods),
+        )
+        return _nostore({"payment_link": result}, 201)
+    except (StripeError, PermissionError, ValueError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.get("/api/payments/links")
+def list_payment_links():
+    key = config.env("STRIPE_SECRET_KEY")
+    if not key or not key.startswith("sk_test_"):
+        return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
+    try:
+        return _nostore(StripeCheckoutAdapter().list_payment_links())
+    except (StripeError, PermissionError, ValueError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.get("/api/payments/balance")
+def payment_balance():
+    key = config.env("STRIPE_SECRET_KEY")
+    if not key or not key.startswith("sk_test_"):
+        return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
+    try:
+        return _nostore(StripeCheckoutAdapter().get_balance_snapshot())
     except (StripeError, PermissionError, ValueError) as exc:
         return _nostore({"error": str(exc)}, 400)
 
