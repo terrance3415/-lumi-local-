@@ -48,7 +48,7 @@ async def guard(request: Request, call_next):
         if (origin and origin not in ORIGINS) or "application/json" not in request.headers.get("content-type", ""):
             return JSONResponse({"error": "forbidden"}, status_code=403)
     public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
-                    "/api/auth/passkey/options", "/api/auth/passkey/verify"}
+                    "/api/auth/passkey/options", "/api/auth/passkey/login-options", "/api/auth/passkey/verify"}
     if auth.enabled() and request.url.path.startswith("/api/") and request.url.path not in public_paths:
         if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
             return JSONResponse({"error": "authentication_required"}, status_code=401,
