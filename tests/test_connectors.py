@@ -75,12 +75,12 @@ class _FakeChimeClient:
 
     def list_events(self, *, access_token, after=None):
         self.calls.append(("list_events", access_token, after))
-        from connectors import ConnectorEvent
+        from connectors.interfaces import ConnectorEvent
         return [ConnectorEvent("evt-1", "account_activity", {"read_only": True})]
 
     def get_result(self, *, access_token, result_id):
         self.calls.append(("get_result", access_token, result_id))
-        from connectors import ResourceContent
+        from connectors.interfaces import ResourceContent
         return ResourceContent(result_id, b"read-only-result", "application/octet-stream")
 
 
