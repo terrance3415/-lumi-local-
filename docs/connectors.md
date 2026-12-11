@@ -31,7 +31,17 @@ Creating a Checkout session requires a fresh `PaymentApproval` bound to the
 exact integer amount in minor currency units, currency, and description. The
 approval expires and is consumed once. The host application must create that
 approval only after showing the exact payment details and receiving the user's
-explicit confirmation. This adapter does not initiate payouts or bank transfers.
+explicit confirmation. Payment methods are also bound to the approval. The
+adapter supports card and US bank account (ACH Direct Debit) methods when enabled
+on the Stripe account. ACH is a delayed-settlement method, not instant ACH.
+
+The adapter can create Stripe Payment Links backed by a one-time Price and a
+`completed_sessions` limit of one. Lumi stores a non-sensitive descriptor in
+Stripe metadata so it can list its own links and let the user copy/resend the same
+URL. Reuse the same link when resending; do not create a second link merely to
+resend a request. The adapter can read Stripe balance buckets, including
+`instant_available`, but this is not a guarantee of Instant Payout eligibility
+and does not initiate a payout.
 
 A payment is reported as paid only when Stripe's retrieved Checkout session has
 `payment_status == "paid"`. Webhook payloads must be verified against the raw
@@ -65,7 +75,10 @@ by exporting them in the current shell. Never paste their values into ChatGPT.
 A successful card payment is not the same as a bank payout. Instant payouts depend
 on Stripe account eligibility, available balance, limits, and fees. ACH Direct
 Debit is not an instant-payment rail and should not be represented as guaranteed
-same-day settlement. This adapter is card-only and does not promise a deposit date.
+same-day settlement. The balance snapshot is read-only and shows test-mode balance
+buckets only. Live Instant Payout availability, fees, limits, and destination
+eligibility must be confirmed in the Stripe Dashboard; Lumi does not create
+payouts automatically.
 
 ## Master FNK read-only adapter
 
