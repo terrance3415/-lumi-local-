@@ -10,3 +10,5 @@ vault.enc.tmp
 vault.tmp
 smarthome_devices.json
 drafts/
+data/auth.json
+data/auth.tmp

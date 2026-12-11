@@ -221,6 +221,7 @@ async function refreshAuth(){
   $('authlogin').hidden=!authInfo.enabled||authInfo.authenticated;
   $('authpasskey').hidden=!authInfo.enabled||!authInfo.authenticated||authInfo.passkey_enrolled;
   $('authlocknow').hidden=!authInfo.enabled||!authInfo.authenticated;
+  $('authlockbio').hidden=!authInfo.passkey_enrolled;
   if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
   resetAuthIdle();
 }
