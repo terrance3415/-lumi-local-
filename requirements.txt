@@ -2,6 +2,7 @@ fastapi
 uvicorn
 requests
 reportlab
+webauthn>=2.0,<3
 # Pillow: installed via `pkg install python-pillow` on Termux
 # optional: edge-tts (neural voice), readability-lxml, playwright, tinytuya (local Tuya lights)
 # The password vault uses only the Python stdlib (AES-256-GCM + scrypt).
