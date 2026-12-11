@@ -6,7 +6,7 @@ from typing import Any
 
 from .interfaces import (
     ConnectorDescriptor, ConnectorState, DiscoveryPort, EventsResultsPort,
-    JobControlPort, ProjectDataPort, PROTOCOL_VERSION,
+    JobControlPort, PaymentPort, ProjectDataPort, PROTOCOL_VERSION,
 )
 
 
@@ -34,11 +34,12 @@ _PORTS = {
     "project_data": ProjectDataPort,
     "job_control": JobControlPort,
     "events_results": EventsResultsPort,
+    "payments": PaymentPort,
 }
 
 
 class ConnectorManager:
-    """Owns adapters; callers can only invoke the four declared ports."""
+    """Owns adapters; callers can only invoke declared ports."""
 
     def __init__(self) -> None:
         self._connectors: dict[str, _Registration] = {}
