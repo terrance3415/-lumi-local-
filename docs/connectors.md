@@ -20,11 +20,12 @@ connectors cannot be invoked.
 
 ## Stripe Checkout adapter
 
-The Stripe adapter uses Stripe-hosted Checkout; Lumi Local never receives or
-stores card numbers. It reads `STRIPE_SECRET_KEY` and (for webhook verification)
-`STRIPE_WEBHOOK_SECRET` from the local process environment only. Do not put
-secrets in source files, GitHub, screenshots, chat, logs, or committed env files.
-Use test-mode keys first. Keep local secret files out of version control.
+The Stripe adapter uses Stripe-hosted Checkout for card payments; Lumi Local
+never receives or stores card numbers. It reads `STRIPE_SECRET_KEY` and (for
+webhook verification) `STRIPE_WEBHOOK_SECRET` from the local process environment
+only. Do not put secrets in source files, GitHub, screenshots, chat, logs, or
+committed env files. Use test-mode keys first. Keep local secret files out of
+version control.
 
 Creating a Checkout session requires a fresh `PaymentApproval` bound to the
 exact integer amount in minor currency units, currency, and description. The
@@ -41,7 +42,6 @@ by event ID before applying business state changes.
 Example registration:
 
 ```python
-import os
 from connectors import ConnectorDescriptor, ConnectorManager
 from connectors.adapters import StripeCheckoutAdapter
 
@@ -65,17 +65,42 @@ by exporting them in the current shell. Never paste their values into ChatGPT.
 A successful card payment is not the same as a bank payout. Instant payouts depend
 on Stripe account eligibility, available balance, limits, and fees. ACH Direct
 Debit is not an instant-payment rail and should not be represented as guaranteed
-same-day settlement. This adapter does not promise a deposit date.
+same-day settlement. This adapter is card-only and does not promise a deposit date.
 
-## Existing read-only adapters
+## Master FNK read-only adapter
 
-Master FNK implements DiscoveryPort and ProjectDataPort. It reads an explicitly
-configured local checkout or snapshot and excludes vaults, environment files,
+`connectors.adapters.MasterFNKReadOnlyAdapter` exposes a local Master FNK checkout
+or explicitly mounted snapshot through DiscoveryPort and ProjectDataPort. It does
+not clone or fetch a repository, request credentials, execute shell commands, or
+write files. Configure the root explicitly; do not point it at a parent directory
+containing unrelated data. The adapter excludes vaults, environment files, common
 credential directories, private-key formats, symlinks, and files larger than 2 MiB.
 
-ChimeWatcherAdapter implements only EventsResultsPort and uses a fresh,
-service-scoped token for each read. It exposes no payment or transfer methods.
+No credentials or tokens are persisted by this package. Future remote adapters
+should use the owning service's short-lived, per-service session tokens and must
+request only the minimum scopes needed. Do not store passwords in connector config.
+
+## Chime read-only watcher
+
+`connectors.adapters.ChimeWatcherAdapter` implements only `EventsResultsPort`
+and receives a token broker plus a read-only Chime client through dependency
+injection. The adapter requests a fresh, Chime-scoped `SessionToken` for each
+read call, rejects expired or timezone-naive expiries, and keeps the token only
+in a local variable. It does not store passwords, persist tokens, or expose
+payment, transfer, or account-update methods. No Chime login automation,
+undocumented endpoint, or credential collection is included; the host must
+supply a supported read-only client and token broker.
+
+### Transaction approval boundary
+
+The Chime watcher remains read-only. If a separately approved transaction
+adapter is added later, read-only remains the default and every individual
+payment or transfer must require a fresh, explicit user YES tied to the exact
+transaction details. That approval is single-use and expires immediately after
+completion, decline, cancellation, or failure. No standing, reusable, or
+automatic transaction approval is permitted. No transaction execution is
+implemented by this watcher.
 
 ## Validation
 
-Run `python -m pytest tests/test_connectors.py -q`.
+Run `python -m pytest tests/test_connectors.py tests/test_stripe_connector.py -q`.

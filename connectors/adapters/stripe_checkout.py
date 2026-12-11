@@ -29,7 +29,6 @@ def _http_transport(method: str, url: str, *, headers: Mapping[str, str],
         with urlopen(request, timeout=timeout) as response:
             return response.read()
     except HTTPError as exc:
-        # Do not include request headers or secrets in surfaced errors.
         detail = exc.read().decode("utf-8", "replace")[:500]
         raise StripeError(f"Stripe returned HTTP {exc.code}: {detail}") from exc
     except URLError as exc:
@@ -37,7 +36,7 @@ def _http_transport(method: str, url: str, *, headers: Mapping[str, str],
 
 
 class StripeCheckoutAdapter(PaymentPort):
-    """Create hosted Checkout sessions and verify payment status/webhooks."""
+    """Create card Checkout sessions and verify payment status/webhooks."""
 
     def __init__(
         self,
@@ -92,12 +91,12 @@ class StripeCheckoutAdapter(PaymentPort):
             raise PermissionError("Approval does not match the exact payment details")
         if isinstance(amount_minor, bool) or not isinstance(amount_minor, int) or amount_minor <= 0:
             raise ValueError("amount_minor must be a positive integer")
-        if len(currency) != 3 or not currency.isalpha():
+        if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
             raise ValueError("currency must be a three-letter code")
-        if not description.strip() or len(description) > 500:
+        if not isinstance(description, str) or not description.strip() or len(description) > 500:
             raise ValueError("description must contain 1-500 non-whitespace characters")
         for label, url in (("success_url", success_url), ("cancel_url", cancel_url)):
-            if not url.startswith("https://"):
+            if not isinstance(url, str) or not url.startswith("https://"):
                 raise ValueError(f"{label} must use HTTPS")
 
         # Consume before making the network request: a failed call cannot be
@@ -105,6 +104,7 @@ class StripeCheckoutAdapter(PaymentPort):
         self._used_approvals.add(approval.approval_id)
         result = self._api("POST", "checkout/sessions", {
             "mode": "payment",
+            "payment_method_types[0]": "card",
             "success_url": success_url,
             "cancel_url": cancel_url,
             "line_items[0][quantity]": 1,
@@ -117,10 +117,9 @@ class StripeCheckoutAdapter(PaymentPort):
         return {"id": result["id"], "url": result["url"], "status": result.get("status", "open")}
 
     def get_payment_status(self, session_id: str) -> Mapping[str, Any]:
-        if not session_id or not session_id.startswith("cs_"):
+        if not isinstance(session_id, str) or not session_id.startswith("cs_"):
             raise ValueError("A valid Stripe Checkout session ID is required")
         result = self._api("GET", f"checkout/sessions/{quote(session_id, safe='')}")
-        # A payment is considered received only when Stripe reports paid.
         return {
             "id": result.get("id"),
             "checkout_status": result.get("status"),
