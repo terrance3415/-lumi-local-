@@ -599,41 +599,7 @@ $('paycreate').onclick=async()=>{
     const url=r.payment_link?.url||'';
     const out=document.createElement('div');out.className='paycard';
     const label=document.createElement('b');label.textContent='Test payment link created';out.appendChild(label);
-    const detail=document.createElement('div');detail.className='paymuted';detail.textContent='One completed checkout · 
-  $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
-  $('mode').value=s.settings.mode;
-  if(s.settings.style&&document.activeElement!==$('style'))$('style').value=s.settings.style;
-  if(s.settings.tts_voice&&document.activeElement!==$('tvoice'))$('tvoice').value=s.settings.tts_voice;
-  window._s=s;
-}
-$('menu').onclick=async()=>{
-  const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
-  closePayments();$('vault').style.display='none';$('vaultbtn').classList.remove('on');
-  closeUpscale();
-  const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
-  const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
-  s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>
-   <div>Voice engine: <select id="tts">${['edge','browser','piper','termux'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
-   <div>Cloud: ${esc(st.cloud||'not configured (.env)')} · ${st.online?'online':'offline'}</div>
-   <div><b>Background tasks</b></div>`+
-   (tasks.map(t=>`<div>#${t.id} ${esc(t.status)} - ${esc(t.goal.slice(0,60))}${t.result?`<br><small>${esc(t.result.slice(0,300))}</small>`:''}</div>`).join('')||'<div>none</div>')+
-   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq" type="button">Queue</button> <button id="clr" type="button">Clear chat</button></div>`;
-  s.style.display='block';
-  $('lm').onchange=async e=>refresh(await api('/api/settings',{local_model:e.target.value}));
-  $('tts').onchange=async e=>refresh(await api('/api/settings',{tts_engine:e.target.value}));
-  $('tq').onclick=async()=>{if($('tg').value){await api('/api/tasks',{goal:$('tg').value});s.style.display='none';add('bot',"Queued. I'll notify you when it's done.")}};
-  $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
-};
-(async()=>{
-  refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
-  (await api('/api/history')).forEach(m=>add(m.role,m.content));
-  // Text only. Do not speak this greeting; startup stays quiet.
-  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
-})();
-</script>
-</body>
-</html>
-+(amount/100).toFixed(2)+' USD';out.appendChild(detail);
+    const detail=document.createElement('div');detail.className='paymuted';detail.textContent='One completed checkout · '+(amount/100).toFixed(2)+' USD';out.appendChild(detail);
     const link=document.createElement('a');link.className='payurl';link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=url;out.appendChild(link);
     const copy=document.createElement('button');copy.type='button';copy.textContent='Copy link';copy.onclick=async()=>{try{await navigator.clipboard.writeText(url);copy.textContent='Copied';}catch(_){copy.textContent='Copy unavailable';}};out.appendChild(copy);
     $('payresult').replaceChildren(out);$('payconfirm').checked=false;
@@ -651,41 +617,7 @@ $('paycheckstatus').onclick=async()=>{
     (r.sessions||[]).forEach(s=>{
       const row=document.createElement('div');row.className='paycard';
       const state=document.createElement('b');state.textContent=s.paid?'Paid':'Not paid';row.appendChild(state);
-      const meta=document.createElement('div');meta.className='paymuted';meta.textContent=(s.checkout_status||'unknown')+' · '+(s.amount_total==null?'amount unavailable':'
-  $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
-  $('mode').value=s.settings.mode;
-  if(s.settings.style&&document.activeElement!==$('style'))$('style').value=s.settings.style;
-  if(s.settings.tts_voice&&document.activeElement!==$('tvoice'))$('tvoice').value=s.settings.tts_voice;
-  window._s=s;
-}
-$('menu').onclick=async()=>{
-  const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
-  $('vault').style.display='none';$('vaultbtn').classList.remove('on');
-  closeUpscale();
-  const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
-  const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
-  s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>
-   <div>Voice engine: <select id="tts">${['edge','browser','piper','termux'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
-   <div>Cloud: ${esc(st.cloud||'not configured (.env)')} · ${st.online?'online':'offline'}</div>
-   <div><b>Background tasks</b></div>`+
-   (tasks.map(t=>`<div>#${t.id} ${esc(t.status)} - ${esc(t.goal.slice(0,60))}${t.result?`<br><small>${esc(t.result.slice(0,300))}</small>`:''}</div>`).join('')||'<div>none</div>')+
-   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq" type="button">Queue</button> <button id="clr" type="button">Clear chat</button></div>`;
-  s.style.display='block';
-  $('lm').onchange=async e=>refresh(await api('/api/settings',{local_model:e.target.value}));
-  $('tts').onchange=async e=>refresh(await api('/api/settings',{tts_engine:e.target.value}));
-  $('tq').onclick=async()=>{if($('tg').value){await api('/api/tasks',{goal:$('tg').value});s.style.display='none';add('bot',"Queued. I'll notify you when it's done.")}};
-  $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
-};
-(async()=>{
-  refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
-  (await api('/api/history')).forEach(m=>add(m.role,m.content));
-  // Text only. Do not speak this greeting; startup stays quiet.
-  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
-})();
-</script>
-</body>
-</html>
-+(s.amount_total/100).toFixed(2)+' '+String(s.currency||'').toUpperCase());row.appendChild(meta);list.appendChild(row);
+      const meta=document.createElement('div');meta.className='paymuted';meta.textContent=(s.checkout_status||'unknown')+' · '+(s.amount_total==null?'amount unavailable':(s.amount_total/100).toFixed(2)+' '+String(s.currency||'').toUpperCase());row.appendChild(meta);list.appendChild(row);
     });
     if(!list.childNodes.length)list.textContent='No checkout sessions found for this link yet.';
     if(r.has_more){const more=document.createElement('div');more.className='paymuted';more.textContent='More than 100 sessions exist; this view shows the first page.';list.appendChild(more);}
@@ -702,7 +634,7 @@ function refresh(s){
 }
 $('menu').onclick=async()=>{
   const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
-  $('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closePayments();$('vault').style.display='none';$('vaultbtn').classList.remove('on');
   closeUpscale();
   const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
   const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');

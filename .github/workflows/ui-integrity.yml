@@ -1,0 +1,36 @@
+name: UI integrity
+
+on:
+  push:
+    paths:
+      - 'ui/index.html'
+      - 'tests/test_ui_integrity.py'
+      - '.github/workflows/ui-integrity.yml'
+  pull_request:
+    paths:
+      - 'ui/index.html'
+      - 'tests/test_ui_integrity.py'
+      - '.github/workflows/ui-integrity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ui-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test runner
+        run: python -m pip install --upgrade pytest
+      - name: Check UI document and inline script
+        run: python -m pytest -q tests/test_ui_integrity.py
