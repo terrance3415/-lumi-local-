@@ -59,6 +59,17 @@ pre code{padding:0;background:none}
 #payments .paycheck{display:flex;gap:9px;align-items:flex-start;margin:10px 0;line-height:1.4}
 #payments .paycheck input{width:auto;margin:3px 0;flex:none}
 #payments .payurl{overflow-wrap:anywhere;user-select:text}
+#authpanel{padding:8px 12px;background:#211d3b;border-bottom:1px solid #493d72;font-size:13px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#authpanel input{min-width:100px;max-width:150px;background:#111426;color:var(--tx);border:1px solid #49436a;border-radius:9px;padding:8px}
+#authpanel button{padding:7px 10px}
+#authstate{color:#c8b9ff;flex:1;min-width:130px}
+#authlock{position:fixed;inset:0;z-index:1000;background:rgba(9,10,20,.98);display:none;align-items:center;justify-content:center;padding:24px}
+#authlock .authcard{width:min(420px,100%);background:var(--card);border:1px solid #49436a;border-radius:18px;padding:22px;box-shadow:0 16px 60px #0009}
+#authlock h2{margin:0 0 8px;font-size:22px}
+#authlock p{color:var(--mut);font-size:14px}
+#authlock input{width:100%;padding:12px;border-radius:10px;border:1px solid #49436a;background:#101426;color:var(--tx);font:inherit;margin:8px 0}
+#authlock button{margin:4px 4px 4px 0}
+#autherror{min-height:1.3em;color:#ffbf76;font-size:13px}
 </style>
 </head>
 <body>
@@ -71,6 +82,24 @@ pre code{padding:0;background:none}
   <button id="voice" type="button" title="Spoken replies">🔊</button>
   <button id="menu" type="button">⋯</button>
 </header>
+<div id="authpanel">
+  <span id="authstate">Local device lock is not configured.</span>
+  <input id="authpin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="6+ digit PIN" aria-label="Lumi PIN">
+  <button id="authsetup" type="button">Set PIN & enable lock</button>
+  <button id="authlogin" type="button" hidden>Unlock with PIN</button>
+  <button id="authpasskey" type="button" hidden>Enroll fingerprint / passkey</button>
+  <button id="authlocknow" type="button" hidden>Lock now</button>
+</div>
+<div id="authlock" role="dialog" aria-modal="true" aria-labelledby="authlocktitle">
+  <div class="authcard">
+    <h2 id="authlocktitle">Lumi is locked</h2>
+    <p>Unlock with your device fingerprint/passkey or your private PIN.</p>
+    <input id="authlockpin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN">
+    <button id="authlocklogin" type="button">Unlock with PIN</button>
+    <button id="authlockbio" type="button">Use fingerprint</button>
+    <div id="autherror" role="status" aria-live="polite"></div>
+  </div>
+</div>
 <div id="row2">
   <select id="style" title="Style">
     <option value="default">Default</option>
@@ -164,8 +193,74 @@ let screenStream=null,screenVideo=null,pendingShot=null;
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function api(path,body){
   const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  return r.json();
+  const data=await r.json();
+  if(r.status===401&&data.error==='authentication_required')showAuthLock(true);
+  return data;
 }
+let authInfo={enabled:false,authenticated:false,passkey_enrolled:false};
+function b64u(bytes){let s='';new Uint8Array(bytes).forEach(b=>s+=String.fromCharCode(b));return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}
+function fromB64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
+function credentialJSON(c){
+  const out={id:c.id,rawId:b64u(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),response:{}};
+  if(c.response.attestationObject){out.response.attestationObject=b64u(c.response.attestationObject);out.response.clientDataJSON=b64u(c.response.clientDataJSON);if(c.response.getTransports)out.response.transports=c.response.getTransports();}
+  else{out.response.authenticatorData=b64u(c.response.authenticatorData);out.response.clientDataJSON=b64u(c.response.clientDataJSON);out.response.signature=b64u(c.response.signature);out.response.userHandle=c.response.userHandle?b64u(c.response.userHandle):null;}
+  return out;
+}
+function showAuthLock(on){$('authlock').style.display=on?'flex':'none';if(on){$('autherror').textContent='';$('authlockpin').focus();}}
+async function refreshAuth(){
+  authInfo=await api('/api/auth/status');
+  $('authstate').textContent=!authInfo.enabled?'Device lock is off. Set a PIN to enable local protection.':authInfo.authenticated?'Device lock enabled · '+(authInfo.passkey_enrolled?'Fingerprint/passkey enrolled':'PIN active · enroll a fingerprint'):'Device lock enabled · locked';
+  $('authsetup').hidden=authInfo.enabled;
+  $('authlogin').hidden=!authInfo.enabled||authInfo.authenticated;
+  $('authpasskey').hidden=!authInfo.enabled||!authInfo.authenticated||authInfo.passkey_enrolled;
+  $('authlocknow').hidden=!authInfo.enabled||!authInfo.authenticated;
+  if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
+}
+async function setAuthPin(){
+  const pin=$('authpin').value;
+  const r=await api('/api/auth/setup',{pin});$('authpin').value='';
+  if(!r.ok){$('authstate').textContent=r.error||'Could not enable lock.';return;}
+  await refreshAuth();$('authstate').textContent='Local lock enabled. Enroll your fingerprint/passkey now.';
+}
+async function loginWithPin(field){
+  const pin=$(field).value;$(field).value='';
+  const r=await api('/api/auth/login',{pin});
+  if(!r.ok){$('autherror').textContent=r.error||'Unlock failed.';return;}
+  await refreshAuth();
+}
+async function enrollPasskey(){
+  if(!window.PublicKeyCredential||!navigator.credentials){$('authstate').textContent='This browser does not support passkeys. PIN remains available.';return;}
+  try{
+    const o=await api('/api/auth/passkey/options',{});
+    if(o.error)throw new Error(o.error);
+    o.challenge=fromB64u(o.challenge);o.user.id=fromB64u(o.user.id);
+    if(o.excludeCredentials)o.excludeCredentials=o.excludeCredentials.map(x=>({...x,id:fromB64u(x.id)}));
+    const c=await navigator.credentials.create({publicKey:o});
+    const r=await api('/api/auth/passkey/verify',{action:'register',credential:credentialJSON(c)});
+    if(!r.ok)throw new Error(r.error||'Passkey enrollment failed.');
+    await refreshAuth();
+  }catch(e){$('authstate').textContent=e.message||'Fingerprint enrollment cancelled.';}
+}
+async function loginWithPasskey(){
+  if(!window.PublicKeyCredential||!navigator.credentials){$('autherror').textContent='Passkeys are unavailable in this browser.';return;}
+  try{
+    const o=await api('/api/auth/passkey/login-options',{});
+    if(o.error)throw new Error(o.error);
+    o.challenge=fromB64u(o.challenge);
+    if(o.allowCredentials)o.allowCredentials=o.allowCredentials.map(x=>({...x,id:fromB64u(x.id)}));
+    const c=await navigator.credentials.get({publicKey:o});
+    const r=await api('/api/auth/passkey/verify',{action:'login',credential:credentialJSON(c)});
+    if(!r.ok)throw new Error(r.error||'Fingerprint sign-in failed.');
+    await refreshAuth();
+  }catch(e){$('autherror').textContent=e.message||'Fingerprint sign-in cancelled.';}
+}
+$('authsetup').onclick=setAuthPin;
+$('authlogin').onclick=()=>loginWithPin('authpin');
+$('authlocklogin').onclick=()=>loginWithPin('authlockpin');
+$('authpasskey').onclick=enrollPasskey;
+$('authlockbio').onclick=loginWithPasskey;
+$('authlocknow').onclick=async()=>{await api('/api/auth/logout',{});await refreshAuth();};
+
 function render(text){
   return esc(text).replace(/```(\w*)\n?([\s\S]*?)(```|$)/g,(m,l,c)=>`<pre><button type="button" class="cp">Copy</button><code>${c.replace(/\n$/,'')}</code></pre>`)
     .replace(/`([^`\n]+)`/g,'<code>$1</code>');
@@ -651,9 +746,10 @@ $('menu').onclick=async()=>{
   $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
 };
 (async()=>{
-  refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
+  await refreshAuth();
+  if(authInfo.enabled&&!authInfo.authenticated)return;
+  refresh(await api('/api/status'));setInterval(async()=>{if(authInfo.enabled&&!authInfo.authenticated)return;refresh(await api('/api/status'));},30000);
   (await api('/api/history')).forEach(m=>add(m.role,m.content));
-  // Text only. Do not speak this greeting; startup stays quiet.
   if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
 })();
 </script>
