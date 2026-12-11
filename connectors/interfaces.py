@@ -58,6 +58,21 @@ class ConnectorEvent:
     payload: Mapping[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class PaymentApproval:
+    """Single-use approval bound to one exact payment request.
+
+    The host UI must construct this only after the user explicitly approves
+    the displayed amount, currency, and description. Never persist approvals.
+    """
+    approval_id: str
+    amount_minor: int
+    currency: str
+    description: str
+    approved_at: float
+    expires_at: float
+
+
 @runtime_checkable
 class DiscoveryPort(Protocol):
     def discover(self) -> list[Resource]: ...
@@ -79,3 +94,16 @@ class JobControlPort(Protocol):
 class EventsResultsPort(Protocol):
     def list_events(self, after: str | None = None) -> list[ConnectorEvent]: ...
     def get_result(self, result_id: str) -> ResourceContent: ...
+
+
+@runtime_checkable
+class PaymentPort(Protocol):
+    """Narrow payment operations; no refunds, transfers, or bank access."""
+    def create_checkout_session(
+        self, *, amount_minor: int, currency: str, description: str,
+        success_url: str, cancel_url: str, approval: PaymentApproval,
+    ) -> Mapping[str, Any]: ...
+
+    def get_payment_status(self, session_id: str) -> Mapping[str, Any]: ...
+
+    def verify_webhook(self, payload: bytes, signature: str) -> Mapping[str, Any]: ...

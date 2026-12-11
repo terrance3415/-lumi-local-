@@ -1,12 +1,12 @@
 """Pluggable connector infrastructure for Lumi Local."""
 from .interfaces import (
     ConnectorDescriptor, ConnectorState, DiscoveryPort, EventsResultsPort,
-    JobControlPort, ProjectDataPort,
+    JobControlPort, PaymentApproval, PaymentPort, ProjectDataPort,
 )
 from .manager import ConnectorManager
 
 __all__ = [
     "ConnectorDescriptor", "ConnectorState", "DiscoveryPort",
-    "EventsResultsPort", "JobControlPort", "ProjectDataPort",
-    "ConnectorManager",
+    "EventsResultsPort", "JobControlPort", "PaymentApproval", "PaymentPort",
+    "ProjectDataPort", "ConnectorManager",
 ]

@@ -4,16 +4,68 @@ Protocol: `lumi-connector/1`. The connector manager is an in-process registry;
 connectors are adapters implementing one or more narrow ports. Each registration
 receives only the capabilities it declares and actually implements.
 
-## Four interfaces
+## Interfaces
 
 - **DiscoveryPort** — discover available resources.
 - **ProjectDataPort** — list and read project resources.
 - **JobControlPort** — inspect jobs and their states. No generic command execution.
 - **EventsResultsPort** — read events and result artifacts.
+- **PaymentPort** — create a hosted payment checkout, retrieve payment status,
+  and verify signed provider webhooks. It does not expose refunds, transfers,
+  bank-account access, or arbitrary provider operations.
 
 A connector can implement only the ports it needs. The manager rejects unsupported
 capabilities and dispatches only methods on the declared port contract. Disabled
 connectors cannot be invoked.
+
+## Stripe Checkout adapter
+
+The Stripe adapter uses Stripe-hosted Checkout for card payments; Lumi Local
+never receives or stores card numbers. It reads `STRIPE_SECRET_KEY` and (for
+webhook verification) `STRIPE_WEBHOOK_SECRET` from the local process environment
+only. Do not put secrets in source files, GitHub, screenshots, chat, logs, or
+committed env files. Use test-mode keys first. Keep local secret files out of
+version control.
+
+Creating a Checkout session requires a fresh `PaymentApproval` bound to the
+exact integer amount in minor currency units, currency, and description. The
+approval expires and is consumed once. The host application must create that
+approval only after showing the exact payment details and receiving the user's
+explicit confirmation. This adapter does not initiate payouts or bank transfers.
+
+A payment is reported as paid only when Stripe's retrieved Checkout session has
+`payment_status == "paid"`. Webhook payloads must be verified against the raw
+request bytes and Stripe-Signature header using the webhook signing secret and a
+short timestamp tolerance. The host must also make webhook processing idempotent
+by event ID before applying business state changes.
+
+Example registration:
+
+```python
+from connectors import ConnectorDescriptor, ConnectorManager
+from connectors.adapters import StripeCheckoutAdapter
+
+manager = ConnectorManager()
+stripe = StripeCheckoutAdapter()  # reads local environment; no key in code
+manager.register(
+    ConnectorDescriptor(
+        connector_id="stripe",
+        display_name="Stripe",
+        capabilities=frozenset({"payments"}),
+    ),
+    stripe,
+)
+```
+
+For a local Termux shell, configure secrets outside the repository, for example
+by exporting them in the current shell. Never paste their values into ChatGPT.
+
+## Payout and settlement expectations
+
+A successful card payment is not the same as a bank payout. Instant payouts depend
+on Stripe account eligibility, available balance, limits, and fees. ACH Direct
+Debit is not an instant-payment rail and should not be represented as guaranteed
+same-day settlement. This adapter is card-only and does not promise a deposit date.
 
 ## Master FNK read-only adapter
 
@@ -24,34 +76,9 @@ write files. Configure the root explicitly; do not point it at a parent director
 containing unrelated data. The adapter excludes vaults, environment files, common
 credential directories, private-key formats, symlinks, and files larger than 2 MiB.
 
-Example:
-
-```python
-from connectors import ConnectorDescriptor, ConnectorManager
-from connectors.adapters import MasterFNKReadOnlyAdapter
-
-manager = ConnectorManager()
-manager.register(
-    ConnectorDescriptor(
-        connector_id="master-fnk",
-        display_name="Master FNK",
-        capabilities=frozenset({"discovery", "project_data"}),
-    ),
-    MasterFNKReadOnlyAdapter("/path/to/master-fnk"),
-)
-resources = manager.invoke("master-fnk", "discovery", "discover")
-readme = manager.invoke("master-fnk", "project_data", "read_resource", "README.md")
-```
-
 No credentials or tokens are persisted by this package. Future remote adapters
 should use the owning service's short-lived, per-service session tokens and must
 request only the minimum scopes needed. Do not store passwords in connector config.
-
-## Validation
-
-Run `python -m pytest tests/test_connectors.py -q`. The adapter is intentionally
-read-only: there are no upload, delete, write, decrypt, vault, or shell methods.
-
 
 ## Chime read-only watcher
 
@@ -64,24 +91,6 @@ payment, transfer, or account-update methods. No Chime login automation,
 undocumented endpoint, or credential collection is included; the host must
 supply a supported read-only client and token broker.
 
-Example wiring (the broker and client are supplied by the host application):
-
-```python
-from connectors import ConnectorDescriptor, ConnectorManager
-from connectors.adapters import ChimeWatcherAdapter
-
-manager = ConnectorManager()
-manager.register(
-    ConnectorDescriptor(
-        connector_id="chime-watcher",
-        display_name="Chime watcher",
-        capabilities=frozenset({"events_results"}),
-    ),
-    ChimeWatcherAdapter(token_broker, chime_read_only_client),
-)
-events = manager.invoke("chime-watcher", "events_results", "list_events")
-```
-
 ### Transaction approval boundary
 
 The Chime watcher remains read-only. If a separately approved transaction
@@ -91,3 +100,7 @@ transaction details. That approval is single-use and expires immediately after
 completion, decline, cancellation, or failure. No standing, reusable, or
 automatic transaction approval is permitted. No transaction execution is
 implemented by this watcher.
+
+## Validation
+
+Run `python -m pytest tests/test_connectors.py tests/test_stripe_connector.py -q`.
