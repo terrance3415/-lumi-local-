@@ -51,3 +51,43 @@ request only the minimum scopes needed. Do not store passwords in connector conf
 
 Run `python -m pytest tests/test_connectors.py -q`. The adapter is intentionally
 read-only: there are no upload, delete, write, decrypt, vault, or shell methods.
+
+
+## Chime read-only watcher
+
+`connectors.adapters.ChimeWatcherAdapter` implements only `EventsResultsPort`
+and receives a token broker plus a read-only Chime client through dependency
+injection. The adapter requests a fresh, Chime-scoped `SessionToken` for each
+read call, rejects expired or timezone-naive expiries, and keeps the token only
+in a local variable. It does not store passwords, persist tokens, or expose
+payment, transfer, or account-update methods. No Chime login automation,
+undocumented endpoint, or credential collection is included; the host must
+supply a supported read-only client and token broker.
+
+Example wiring (the broker and client are supplied by the host application):
+
+```python
+from connectors import ConnectorDescriptor, ConnectorManager
+from connectors.adapters import ChimeWatcherAdapter
+
+manager = ConnectorManager()
+manager.register(
+    ConnectorDescriptor(
+        connector_id="chime-watcher",
+        display_name="Chime watcher",
+        capabilities=frozenset({"events_results"}),
+    ),
+    ChimeWatcherAdapter(token_broker, chime_read_only_client),
+)
+events = manager.invoke("chime-watcher", "events_results", "list_events")
+```
+
+### Transaction approval boundary
+
+The Chime watcher remains read-only. If a separately approved transaction
+adapter is added later, read-only remains the default and every individual
+payment or transfer must require a fresh, explicit user YES tied to the exact
+transaction details. That approval is single-use and expires immediately after
+completion, decline, cancellation, or failure. No standing, reusable, or
+automatic transaction approval is permitted. No transaction execution is
+implemented by this watcher.
