@@ -47,6 +47,18 @@ pre code{padding:0;background:none}
 .vent{padding:8px 0;border-bottom:1px solid #2a3050}
 #verr{color:#e6b35a;font-size:13px;min-height:1.2em}
 .vpw{width:100%}
+
+#payments{display:none;padding:14px 12px;background:var(--card);font-size:14px;max-height:52vh;overflow:auto}
+#payments input{display:block;width:100%;margin:6px 0;background:#262b4a;border:1px solid #353c63;border-radius:10px;padding:11px 12px;color:var(--tx);font:inherit}
+#payments .paygrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#payments .paycard{background:#15192b;border:1px solid #303653;border-radius:12px;padding:12px;margin:8px 0}
+#payments .paymuted{color:var(--mut);font-size:12px}
+#payments .paystatus{margin:8px 0;color:var(--ok)}
+#payments button{margin:5px 4px 5px 0}
+#payments button:disabled{opacity:.55}
+#payments .paycheck{display:flex;gap:9px;align-items:flex-start;margin:10px 0;line-height:1.4}
+#payments .paycheck input{width:auto;margin:3px 0;flex:none}
+#payments .payurl{overflow-wrap:anywhere;user-select:text}
 </style>
 </head>
 <body>
@@ -77,6 +89,7 @@ pre code{padding:0;background:none}
   <button id="screen" type="button">Screen</button>
   <button id="vaultbtn" type="button">Vault</button>
   <button id="jobsbtn" type="button" aria-controls="upscale" aria-expanded="false">Jobs</button>
+  <button id="paybtn" type="button" aria-controls="payments" aria-expanded="false">Payments</button>
 </div>
 <div id="livebar" hidden data-phase="idle">
   <span id="pulse"></span>
@@ -101,6 +114,31 @@ pre code{padding:0;background:none}
     <input id="vnotes" placeholder="Notes" autocomplete="off">
     <button id="vgen" type="button">Generate</button>
     <button id="vsave" type="button">Save</button>
+  </div>
+</div>
+
+<div id="payments" aria-label="Stripe test payments">
+  <div class="paycard">
+    <b>Stripe · Test mode</b>
+    <div id="payconfig" class="paystatus" role="status">Checking local Stripe configuration…</div>
+    <div class="paymuted">This panel creates Stripe-hosted test payment links. Lumi never collects or stores card details. Live payments and payouts are not enabled here.</div>
+  </div>
+  <div class="paycard">
+    <b>Create a payment link</b>
+    <label for="payamount">Amount (USD)</label>
+    <input id="payamount" inputmode="decimal" placeholder="25.00" autocomplete="off">
+    <label for="paydescription">Description</label>
+    <input id="paydescription" maxlength="500" placeholder="What is this payment for?" autocomplete="off">
+    <label class="paycheck"><input id="payconfirm" type="checkbox"><span>I approve creating one test payment link for the exact amount and description above. The link allows one completed checkout.</span></label>
+    <button id="paycreate" type="button">Create test payment link</button>
+    <div id="payresult" role="status" aria-live="polite"></div>
+  </div>
+  <div class="paycard">
+    <b>Check payment status</b>
+    <label for="paylinkid">Stripe Payment Link ID</label>
+    <input id="paylinkid" placeholder="plink_…" autocomplete="off">
+    <button id="paycheckstatus" type="button">Check status</button>
+    <div id="payhistory" aria-live="polite"></div>
   </div>
 </div>
 <div id="upscale">
@@ -421,6 +459,7 @@ async function loadEntries(){
 }
 async function toggleVault(){
   const open=$('vault').style.display!=='block';
+  closePayments();
   $('vault').style.display=open?'block':'none';
   $('vaultbtn').classList.toggle('on',open);
   if(!open)return;
@@ -504,7 +543,7 @@ async function loadUpscale(){
 }
 $('jobsbtn').onclick=()=>{
   if($('upscale').style.display==='block'){closeUpscale();return;}
-  $('side').style.display='none';$('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closePayments();$('side').style.display='none';$('vault').style.display='none';$('vaultbtn').classList.remove('on');
   $('upscale').style.display='block';$('jobsbtn').classList.add('on');$('jobsbtn').setAttribute('aria-expanded','true');
   loadUpscale();upscaleTimer=setInterval(loadUpscale,2000);
 };
@@ -519,6 +558,141 @@ $('ucreate').onclick=async()=>{
   }catch(e){$('uerr').textContent=e.message||String(e);}
   finally{$('ucreate').disabled=false;}
 };
+
+let paymentBusy=false;
+function closePayments(){
+  $('payments').style.display='none';$('paybtn').classList.remove('on');
+  $('paybtn').setAttribute('aria-expanded','false');
+}
+async function loadPaymentConfig(){
+  const box=$('payconfig');box.textContent='Checking local Stripe configuration…';
+  try{
+    const r=await api('/api/payments/config');
+    if(!r||r.provider!=='stripe')throw new Error(r?.error||'Payment configuration unavailable.');
+    const missing=[];
+    if(!r.configured)missing.push('test secret key');
+    if(!r.success_url_configured)missing.push('HTTPS success URL');
+    if(!r.cancel_url_configured)missing.push('HTTPS cancel URL');
+    box.textContent=missing.length?'Setup needed: '+missing.join(', ')+'. Add these to the local .env file, then restart Lumi.':'Stripe test mode is configured. No live charges or payouts are enabled.';
+    box.style.color=missing.length?'#e6b35a':'var(--ok)';
+  }catch(e){box.textContent=e.message||'Could not read Stripe configuration.';box.style.color='#e6b35a';}
+}
+$('paybtn').onclick=()=>{
+  const open=$('payments').style.display==='block';
+  closeUpscale();$('vault').style.display='none';$('vaultbtn').classList.remove('on');$('side').style.display='none';
+  if(open){closePayments();return;}
+  $('payments').style.display='block';$('paybtn').classList.add('on');$('paybtn').setAttribute('aria-expanded','true');
+  loadPaymentConfig();
+};
+$('paycreate').onclick=async()=>{
+  if(paymentBusy)return;
+  const raw=$('payamount').value.trim();
+  if(!/^\d+(?:\.\d{1,2})?$/.test(raw)){ $('payresult').textContent='Enter a valid USD amount, such as 25.00.';return; }
+  const amount=Math.round(Number(raw)*100),description=$('paydescription').value.trim();
+  if(!Number.isSafeInteger(amount)||amount<=0||!description){$('payresult').textContent='Enter a positive amount and a description.';return;}
+  if(!$('payconfirm').checked){$('payresult').textContent='Check the approval box for this exact test payment first.';return;}
+  paymentBusy=true;$('paycreate').disabled=true;$('payresult').textContent='Creating test payment link…';
+  try{
+    const r=await api('/api/payments/links',{confirm:true,amount_minor:amount,currency:'usd',description});
+    if(r.error)throw new Error(r.error);
+    $('paylinkid').value=r.payment_link?.id||'';
+    const url=r.payment_link?.url||'';
+    const out=document.createElement('div');out.className='paycard';
+    const label=document.createElement('b');label.textContent='Test payment link created';out.appendChild(label);
+    const detail=document.createElement('div');detail.className='paymuted';detail.textContent='One completed checkout · 
+  $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
+  $('mode').value=s.settings.mode;
+  if(s.settings.style&&document.activeElement!==$('style'))$('style').value=s.settings.style;
+  if(s.settings.tts_voice&&document.activeElement!==$('tvoice'))$('tvoice').value=s.settings.tts_voice;
+  window._s=s;
+}
+$('menu').onclick=async()=>{
+  const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
+  closePayments();$('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closeUpscale();
+  const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
+  const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
+  s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>
+   <div>Voice engine: <select id="tts">${['edge','browser','piper','termux'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
+   <div>Cloud: ${esc(st.cloud||'not configured (.env)')} · ${st.online?'online':'offline'}</div>
+   <div><b>Background tasks</b></div>`+
+   (tasks.map(t=>`<div>#${t.id} ${esc(t.status)} - ${esc(t.goal.slice(0,60))}${t.result?`<br><small>${esc(t.result.slice(0,300))}</small>`:''}</div>`).join('')||'<div>none</div>')+
+   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq" type="button">Queue</button> <button id="clr" type="button">Clear chat</button></div>`;
+  s.style.display='block';
+  $('lm').onchange=async e=>refresh(await api('/api/settings',{local_model:e.target.value}));
+  $('tts').onchange=async e=>refresh(await api('/api/settings',{tts_engine:e.target.value}));
+  $('tq').onclick=async()=>{if($('tg').value){await api('/api/tasks',{goal:$('tg').value});s.style.display='none';add('bot',"Queued. I'll notify you when it's done.")}};
+  $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
+};
+(async()=>{
+  refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
+  (await api('/api/history')).forEach(m=>add(m.role,m.content));
+  // Text only. Do not speak this greeting; startup stays quiet.
+  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
+})();
+</script>
+</body>
+</html>
++(amount/100).toFixed(2)+' USD';out.appendChild(detail);
+    const link=document.createElement('a');link.className='payurl';link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=url;out.appendChild(link);
+    const copy=document.createElement('button');copy.type='button';copy.textContent='Copy link';copy.onclick=async()=>{try{await navigator.clipboard.writeText(url);copy.textContent='Copied';}catch(_){copy.textContent='Copy unavailable';}};out.appendChild(copy);
+    $('payresult').replaceChildren(out);$('payconfirm').checked=false;
+  }catch(e){$('payresult').textContent=e.message||String(e);}
+  finally{paymentBusy=false;$('paycreate').disabled=false;}
+};
+$('paycheckstatus').onclick=async()=>{
+  const id=$('paylinkid').value.trim();
+  if(!/^plink_[A-Za-z0-9]+$/.test(id)){$('payhistory').textContent='Enter a valid Stripe Payment Link ID.';return;}
+  $('payhistory').textContent='Loading payment status…';
+  try{
+    const r=await api('/api/payments/links/'+encodeURIComponent(id));
+    if(r.error)throw new Error(r.error);
+    const list=document.createElement('div');
+    (r.sessions||[]).forEach(s=>{
+      const row=document.createElement('div');row.className='paycard';
+      const state=document.createElement('b');state.textContent=s.paid?'Paid':'Not paid';row.appendChild(state);
+      const meta=document.createElement('div');meta.className='paymuted';meta.textContent=(s.checkout_status||'unknown')+' · '+(s.amount_total==null?'amount unavailable':'
+  $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
+  $('mode').value=s.settings.mode;
+  if(s.settings.style&&document.activeElement!==$('style'))$('style').value=s.settings.style;
+  if(s.settings.tts_voice&&document.activeElement!==$('tvoice'))$('tvoice').value=s.settings.tts_voice;
+  window._s=s;
+}
+$('menu').onclick=async()=>{
+  const s=$('side');if(s.style.display==='block'){s.style.display='none';return}
+  $('vault').style.display='none';$('vaultbtn').classList.remove('on');
+  closeUpscale();
+  const [st,tasks]=await Promise.all([api('/api/status'),api('/api/tasks')]);
+  const opts=(st.local_models||[]).map(m=>`<option ${m===st.local_model?'selected':''}>${esc(m)}</option>`).join('');
+  s.innerHTML=`<div>Local model: <select id="lm">${opts||'<option>'+esc(st.local_model)+'</option>'}</select></div>
+   <div>Voice engine: <select id="tts">${['edge','browser','piper','termux'].map(x=>`<option ${x===st.settings.tts_engine?'selected':''}>${x}</option>`).join('')}</select></div>
+   <div>Cloud: ${esc(st.cloud||'not configured (.env)')} · ${st.online?'online':'offline'}</div>
+   <div><b>Background tasks</b></div>`+
+   (tasks.map(t=>`<div>#${t.id} ${esc(t.status)} - ${esc(t.goal.slice(0,60))}${t.result?`<br><small>${esc(t.result.slice(0,300))}</small>`:''}</div>`).join('')||'<div>none</div>')+
+   `<div style="margin-top:6px"><input id="tg" placeholder="Queue a long task…" style="width:70%"> <button id="tq" type="button">Queue</button> <button id="clr" type="button">Clear chat</button></div>`;
+  s.style.display='block';
+  $('lm').onchange=async e=>refresh(await api('/api/settings',{local_model:e.target.value}));
+  $('tts').onchange=async e=>refresh(await api('/api/settings',{tts_engine:e.target.value}));
+  $('tq').onclick=async()=>{if($('tg').value){await api('/api/tasks',{goal:$('tg').value});s.style.display='none';add('bot',"Queued. I'll notify you when it's done.")}};
+  $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
+};
+(async()=>{
+  refresh(await api('/api/status'));setInterval(async()=>refresh(await api('/api/status')),30000);
+  (await api('/api/history')).forEach(m=>add(m.role,m.content));
+  // Text only. Do not speak this greeting; startup stays quiet.
+  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
+})();
+</script>
+</body>
+</html>
++(s.amount_total/100).toFixed(2)+' '+String(s.currency||'').toUpperCase());row.appendChild(meta);list.appendChild(row);
+    });
+    if(!list.childNodes.length)list.textContent='No checkout sessions found for this link yet.';
+    if(r.has_more){const more=document.createElement('div');more.className='paymuted';more.textContent='More than 100 sessions exist; this view shows the first page.';list.appendChild(more);}
+    $('payhistory').replaceChildren(list);
+  }catch(e){$('payhistory').textContent=e.message||String(e);}
+};
+
 function refresh(s){
   $('dLocal').className='dot'+(s.local_up?' on':'');$('dCloud').className='dot'+(s.cloud&&s.online?' on':'');
   $('mode').value=s.settings.mode;

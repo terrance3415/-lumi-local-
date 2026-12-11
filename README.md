@@ -145,3 +145,32 @@ One worker job is `draft_email`. Ask Lumi to draft in your voice (`draft_email_i
 - Piper/whisper.cpp are optional; see `.env.example`.
 - Android can't always cancel queued `termux-tts-speak` audio; the stop button kills what it can.
 - Cloud calls send your prompts and tool results to the provider you configure. Local mode stays on-device.
+
+
+## Stripe payments (test mode)
+
+Lumi's local payment API is deliberately restricted to Stripe test secret keys
+(`sk_test_...`). Store keys only in the ignored local `.env` file; never commit
+or paste secret values into chat.
+
+Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`,
+`LUMI_STRIPE_SUCCESS_URL`, and `LUMI_STRIPE_CANCEL_URL` in `.env`.
+Both redirect URLs must be HTTPS. `STRIPE_WEBHOOK_SECRET` is reserved for
+webhook signature verification; do not expose it to the browser.
+
+- `GET /api/payments/config` reports whether test-mode configuration is present.
+- `POST /api/payments/checkout` creates a hosted Checkout session after the
+  request includes `confirm: true` and the exact amount, currency, and description.
+- `GET /api/payments/status/{session_id}` reads the Checkout session's current status.
+- `POST /api/payments/links` creates a hosted Payment Link after the same
+  explicit confirmation. Links are limited to one completed checkout to reduce
+  accidental duplicate collection.
+- `GET /api/payments/links/{link_id}` lists Checkout sessions and paid/unpaid
+  status for that link. To resend early, send the same Payment Link URL again;
+  do not create a new link. Stripe Payment Links do not provide a built-in
+  invoice due-date shift, so resending does not move a due date.
+
+These endpoints create hosted Stripe payment pages; Lumi does not collect or
+store card numbers. The current implementation does not activate live-mode
+payments, initiate payouts, or guarantee Instant Payout eligibility. ACH and
+Instant Payouts are not enabled by these Checkout/Payment Link endpoints.

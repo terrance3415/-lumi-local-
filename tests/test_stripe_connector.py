@@ -54,7 +54,8 @@ def test_stripe_adapter_rejects_mismatched_expired_and_reused_approval():
         adapter.create_checkout_session(**args, approval=approval)
 
 
-def test_stripe_adapter_requires_local_secret_and_validates_urls():
+def test_stripe_adapter_requires_local_secret_and_validates_urls(monkeypatch):
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     adapter = StripeCheckoutAdapter(None, transport=FakeStripeTransport([]), clock=lambda: 1000)
     with pytest.raises(StripeError, match="STRIPE_SECRET_KEY"):
         adapter.create_checkout_session(
