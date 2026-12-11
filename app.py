@@ -49,7 +49,7 @@ async def guard(request: Request, call_next):
             return JSONResponse({"error": "forbidden"}, status_code=403)
     public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
                     "/api/auth/passkey/options", "/api/auth/passkey/verify"}
-    if auth.enabled() and request.url.path.startsWith("/api/") and request.url.path not in public_paths:
+    if auth.enabled() and request.url.path.startswith("/api/") and request.url.path not in public_paths:
         if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
             return JSONResponse({"error": "authentication_required"}, status_code=401,
                                 headers={"Cache-Control": "no-store"})
@@ -105,6 +105,15 @@ def auth_passkey_options(request: Request):
         return _nostore({"error": "Unlock with your PIN before enrolling a passkey."}, 401)
     try:
         return _nostore(auth.registration_options(request))
+    except (ValueError, RuntimeError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+
+@app.post("/api/auth/passkey/login-options")
+def auth_passkey_login_options(request: Request):
+    try:
+        return _nostore(auth.authentication_options(request))
     except (ValueError, RuntimeError) as exc:
         return _nostore({"error": str(exc)}, 400)
 
