@@ -758,6 +758,7 @@ $('menu').onclick=async()=>{
   if(authInfo.enabled&&!authInfo.authenticated)return;
   refresh(await api('/api/status'));setInterval(async()=>{if(authInfo.enabled&&!authInfo.authenticated)return;refresh(await api('/api/status'));},30000);
   (await api('/api/history')).forEach(m=>add(m.role,m.content));
+  // Do not speak this greeting on startup; wait for a user interaction.
   if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
 })();
 </script>
