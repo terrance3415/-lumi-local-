@@ -1,5 +1,7 @@
 """Lumi Local - FastAPI server (127.0.0.1 only)."""
 import contextlib
+import secrets
+import time
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -16,6 +18,8 @@ import upscale_queue
 import vault
 import voice
 from styles import STYLES
+from connectors.adapters import StripeCheckoutAdapter, StripeError
+from connectors import PaymentApproval
 
 
 @contextlib.asynccontextmanager
@@ -52,6 +56,74 @@ def index():
 
 def _nostore(data, code=200):
     return JSONResponse(data, status_code=code, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/payments/config")
+def payment_config():
+    key = config.env("STRIPE_SECRET_KEY")
+    return _nostore({
+        "provider": "stripe",
+        "configured": bool(key and key.startswith("sk_test_")),
+        "test_mode_only": True,
+        "success_url_configured": bool(config.env("LUMI_STRIPE_SUCCESS_URL")),
+        "cancel_url_configured": bool(config.env("LUMI_STRIPE_CANCEL_URL")),
+        "webhook_configured": bool(config.env("STRIPE_WEBHOOK_SECRET")),
+    })
+
+
+@app.post("/api/payments/checkout")
+def create_payment_checkout(body: dict):
+    # The explicit confirm flag represents the user's approval of these exact details.
+    if body.get("confirm") is not True:
+        return _nostore({"error": "Explicit confirmation of this exact payment is required."}, 400)
+    amount = body.get("amount_minor")
+    currency = body.get("currency")
+    description = body.get("description")
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        return _nostore({"error": "amount_minor must be a positive integer in cents/minor units."}, 400)
+    if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
+        return _nostore({"error": "currency must be a three-letter code."}, 400)
+    if not isinstance(description, str) or not description.strip() or len(description) > 500:
+        return _nostore({"error": "description must contain 1-500 characters."}, 400)
+    key = config.env("STRIPE_SECRET_KEY")
+    if not key or not key.startswith("sk_test_"):
+        return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
+    success_url = config.env("LUMI_STRIPE_SUCCESS_URL")
+    cancel_url = config.env("LUMI_STRIPE_CANCEL_URL")
+    if not success_url or not cancel_url:
+        return _nostore({"error": "Configure HTTPS LUMI_STRIPE_SUCCESS_URL and LUMI_STRIPE_CANCEL_URL first."}, 503)
+    now = time.time()
+    approval = PaymentApproval(
+        approval_id=secrets.token_urlsafe(24),
+        amount_minor=amount,
+        currency=currency.lower(),
+        description=description.strip(),
+        approved_at=now,
+        expires_at=now + 300,
+    )
+    try:
+        result = StripeCheckoutAdapter().create_checkout_session(
+            amount_minor=amount,
+            currency=currency.lower(),
+            description=description.strip(),
+            success_url=success_url,
+            cancel_url=cancel_url,
+            approval=approval,
+        )
+        return _nostore({"checkout": result, "approval_expires_in_seconds": 300}, 201)
+    except (StripeError, PermissionError, ValueError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.get("/api/payments/status/{session_id}")
+def payment_status(session_id: str):
+    key = config.env("STRIPE_SECRET_KEY")
+    if not key or not key.startswith("sk_test_"):
+        return _nostore({"error": "Stripe test-mode key (sk_test_...) is not configured."}, 503)
+    try:
+        return _nostore(StripeCheckoutAdapter().get_payment_status(session_id))
+    except (StripeError, PermissionError, ValueError) as exc:
+        return _nostore({"error": str(exc)}, 400)
 
 
 @app.post("/api/chat")
