@@ -50,9 +50,17 @@ async def guard(request: Request, call_next):
     public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
                     "/api/auth/passkey/options", "/api/auth/passkey/login-options", "/api/auth/passkey/verify"}
     if auth.enabled() and request.url.path.startswith("/api/") and request.url.path not in public_paths:
-        if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
+        token = request.cookies.get(auth.COOKIE)
+        if not auth.is_authenticated(token):
             return JSONResponse({"error": "authentication_required"}, status_code=401,
                                 headers={"Cache-Control": "no-store"})
+        response = await call_next(request)
+        # Refresh both server-side and browser cookie expiry so active sessions
+        # remain valid; the client-side idle timer explicitly logs out on inactivity.
+        response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True,
+                            secure=False, samesite="strict", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return response
     return await call_next(request)
 
 
