@@ -16,6 +16,8 @@ object LumiBiometricAuth {
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
+    internal fun allowedAuthenticators(): Int = AUTHENTICATORS
+
     fun canAuthenticate(activity: FragmentActivity): Boolean {
         return BiometricManager.from(activity).canAuthenticate(AUTHENTICATORS) ==
             BiometricManager.BIOMETRIC_SUCCESS
