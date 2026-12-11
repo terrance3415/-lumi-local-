@@ -71,6 +71,7 @@ class PaymentApproval:
     description: str
     approved_at: float
     expires_at: float
+    payment_method_types: tuple[str, ...] = ("card",)
 
 
 @runtime_checkable
