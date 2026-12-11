@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - 'connectors/**'
+      - 'app.py'
+      - 'tests/test_payment_api_source.py'
       - 'tests/test_connectors.py'
       - 'tests/test_stripe_connector.py'
       - '.github/workflows/connector-tests.yml'
