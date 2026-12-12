@@ -201,6 +201,10 @@ async function api(path,body){
   const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await r.json();
   if(r.status===401&&data.error==='authentication_required')showAuthLock(true);
+  if(r.status===423&&data.error==='owner_reauthentication_required'){
+    $('autherror').textContent=data.message||'Unlock Lumi to continue.';
+    showAuthLock(true);
+  }
   return data;
 }
 let authInfo={enabled:false,authenticated:false,passkey_enrolled:false},authIdleTimer=null;
