@@ -60,7 +60,7 @@ pre code{padding:0;background:none}
 #payments .paycheck input{width:auto;margin:3px 0;flex:none}
 #payments .payurl{overflow-wrap:anywhere;user-select:text}
 #authpanel{padding:8px 12px;background:#211d3b;border-bottom:1px solid #493d72;font-size:13px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
-#authpanel input{min-width:100px;max-width:150px;background:#111426;color:var(--tx);border:1px solid #49436a;border-radius:9px;padding:8px}
+#authpanel input,#authpanel select{min-width:100px;max-width:150px;background:#111426;color:var(--tx);border:1px solid #49436a;border-radius:9px;padding:8px}
 #authpanel button{padding:7px 10px}
 #authstate{color:#c8b9ff;flex:1;min-width:130px}
 #authlock{position:fixed;inset:0;z-index:1000;background:rgba(9,10,20,.98);display:none;align-items:center;justify-content:center;padding:24px}
@@ -89,6 +89,12 @@ pre code{padding:0;background:none}
   <button id="authlogin" type="button" hidden>Unlock with PIN</button>
   <button id="authpasskey" type="button" hidden>Enroll fingerprint / passkey</button>
   <button id="authlocknow" type="button" hidden>Lock now</button>
+  <select id="authscheduleduration" aria-label="Scheduled authorization duration" hidden>
+    <option value="3600">1 hour</option><option value="14400">4 hours</option>
+    <option value="28800" selected>8 hours</option><option value="43200">12 hours</option>
+  </select>
+  <button id="authschedule" type="button" hidden>Authorize background</button>
+  <button id="authschedulecancel" type="button" hidden>End schedule</button>
 </div>
 <div id="authlock" role="dialog" aria-modal="true" aria-labelledby="authlocktitle">
   <div class="authcard">
@@ -201,7 +207,12 @@ let authInfo={enabled:false,authenticated:false,passkey_enrolled:false},authIdle
 function resetAuthIdle(){
   clearTimeout(authIdleTimer);
   if(authInfo.enabled&&authInfo.authenticated){
-    authIdleTimer=setTimeout(async()=>{await api('/api/auth/logout',{});await refreshAuth();},Math.max(60,authInfo.timeout_seconds||900)*1000);
+    if(authInfo.scheduled_active&&authInfo.scheduled_until){
+      const remaining=Math.max(0,authInfo.scheduled_until-Date.now()/1000);
+      authIdleTimer=setTimeout(refreshAuth,remaining*1000+250);
+      return;
+    }
+    authIdleTimer=setTimeout(async()=>{await api('/api/auth/logout',{});await refreshAuth();},Math.max(60,authInfo.timeout_seconds||1800)*1000);
   }
 }
 ['pointerdown','keydown','touchstart','wheel'].forEach(name=>document.addEventListener(name,resetAuthIdle,{passive:true}));
@@ -216,12 +227,17 @@ function credentialJSON(c){
 function showAuthLock(on){$('authlock').style.display=on?'flex':'none';if(on){$('autherror').textContent='';$('authlockpin').focus();}}
 async function refreshAuth(){
   authInfo=await api('/api/auth/status');
-  $('authstate').textContent=!authInfo.enabled?'Device lock is off. Set a PIN to enable local protection.':authInfo.authenticated?'Device lock enabled · '+(authInfo.passkey_enrolled?'Fingerprint/passkey enrolled':'PIN active · enroll a fingerprint'):'Device lock enabled · locked';
+  const scheduledLabel=authInfo.scheduled_active&&authInfo.scheduled_until
+    ?' · scheduled until '+new Date(authInfo.scheduled_until*1000).toLocaleTimeString()+' (background/status only)':'';
+  $('authstate').textContent=!authInfo.enabled?'Device lock is off. Set a PIN to enable local protection.':authInfo.authenticated?'Device lock enabled · '+(authInfo.passkey_enrolled?'Fingerprint/passkey enrolled':'PIN active · enroll a fingerprint')+scheduledLabel:'Device lock enabled · locked';
   $('authsetup').hidden=authInfo.enabled;
   $('authlogin').hidden=!authInfo.enabled||authInfo.authenticated;
   $('authpasskey').hidden=!authInfo.enabled||!authInfo.authenticated||authInfo.passkey_enrolled;
   $('authlocknow').hidden=!authInfo.enabled||!authInfo.authenticated;
   $('authlockbio').hidden=!authInfo.passkey_enrolled;
+  $('authscheduleduration').hidden=!authInfo.enabled||!authInfo.authenticated||!authInfo.passkey_enrolled||!!authInfo.scheduled_active;
+  $('authschedule').hidden=!authInfo.enabled||!authInfo.authenticated||!authInfo.passkey_enrolled||!!authInfo.scheduled_active;
+  $('authschedulecancel').hidden=!authInfo.scheduled_active;
   if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
   resetAuthIdle();
 }
@@ -269,6 +285,17 @@ $('authlocklogin').onclick=()=>loginWithPin('authlockpin');
 $('authpasskey').onclick=enrollPasskey;
 $('authlockbio').onclick=loginWithPasskey;
 $('authlocknow').onclick=async()=>{await api('/api/auth/logout',{});await refreshAuth();};
+$('authschedule').onclick=async()=>{
+  const duration_seconds=Number($('authscheduleduration').value);
+  const r=await api('/api/auth/schedule',{duration_seconds});
+  if(!r.ok){$('authstate').textContent=r.error||'Could not schedule authorization.';return;}
+  await refreshAuth();
+};
+$('authschedulecancel').onclick=async()=>{
+  const r=await api('/api/auth/schedule/cancel',{});
+  if(!r.ok){$('authstate').textContent=r.error||'Could not end scheduled authorization.';return;}
+  await refreshAuth();
+};
 
 function render(text){
   return esc(text).replace(/```(\w*)\n?([\s\S]*?)(```|$)/g,(m,l,c)=>`<pre><button type="button" class="cp">Copy</button><code>${c.replace(/\n$/,'')}</code></pre>`)
