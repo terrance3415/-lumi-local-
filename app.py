@@ -54,10 +54,19 @@ async def guard(request: Request, call_next):
         if not auth.is_authenticated(token):
             return JSONResponse({"error": "authentication_required"}, status_code=401,
                                 headers={"Cache-Control": "no-store"})
+        if auth.scheduled_session(token):
+            scheduled_reads = {"/api/status", "/api/history", "/api/tasks",
+                               "/api/voice/status", "/api/screen", "/api/upscale/jobs"}
+            schedule_controls = {"/api/auth/logout", "/api/auth/schedule/cancel"}
+            if not ((request.method == "GET" and request.url.path in scheduled_reads)
+                    or request.url.path in schedule_controls):
+                return JSONResponse(
+                    {"error": "owner_reauthentication_required",
+                     "message": "Scheduled authorization is for background processing and status checks. Unlock again for interactive commands or sensitive actions."},
+                    status_code=423, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
-        # Refresh both server-side and browser cookie expiry so active sessions
-        # remain valid; the client-side idle timer explicitly logs out on inactivity.
-        response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True,
+        # Normal sessions slide with activity; scheduled sessions have a fixed absolute expiry.
+        response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
                             secure=False, samesite="strict", path="/")
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -66,7 +75,7 @@ async def guard(request: Request, call_next):
 
 
 def _auth_cookie(response, token):
-    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True,
+    response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
                         secure=False, samesite="strict", path="/")
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -105,6 +114,24 @@ def auth_logout(request: Request):
     response = _nostore({"ok": True})
     response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
     return response
+
+
+@app.post("/api/auth/schedule")
+def auth_schedule(body: dict, request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.schedule_session(token, body.get("duration_seconds"))
+    if not result.get("ok"):
+        return _nostore(result, 400)
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/schedule/cancel")
+def auth_schedule_cancel(request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.cancel_schedule(token)
+    if not result.get("ok"):
+        return _nostore(result, 401)
+    return _auth_cookie(_nostore(result), token)
 
 
 @app.post("/api/auth/passkey/options")
