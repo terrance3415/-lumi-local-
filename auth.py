@@ -297,4 +297,4 @@ def verify_authentication(request, credential):
         require_user_verification=True)
     record["sign_count"] = result.new_sign_count
     _write(data)
-    return {"ok": True, "token": create_session("pin")}
+    return {"ok": True, "token": create_session("passkey")}
