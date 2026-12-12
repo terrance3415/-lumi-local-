@@ -48,7 +48,7 @@ async def guard(request: Request, call_next):
         if (origin and origin not in ORIGINS) or "application/json" not in request.headers.get("content-type", ""):
             return JSONResponse({"error": "forbidden"}, status_code=403)
     public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
-                    "/api/auth/passkey/options", "/api/auth/passkey/login-options", "/api/auth/passkey/verify"}
+                    "/api/auth/passkey/login-options", "/api/auth/passkey/verify"}
     if auth.enabled() and request.url.path.startswith("/api/") and request.url.path not in public_paths:
         token = request.cookies.get(auth.COOKIE)
         if not auth.is_authenticated(token):
@@ -66,7 +66,7 @@ async def guard(request: Request, call_next):
                     status_code=423, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         # Normal sessions slide with activity; scheduled sessions have a fixed absolute expiry.
-        if request.url.path != "/api/auth/logout":
+        if request.url.path not in {"/api/auth/logout", "/api/auth/schedule/cancel"}:
             response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
                                 secure=False, samesite="strict", path="/")
         response.headers["Cache-Control"] = "no-store"
@@ -132,7 +132,9 @@ def auth_schedule_cancel(request: Request):
     result = auth.cancel_schedule(token)
     if not result.get("ok"):
         return _nostore(result, 401)
-    return _auth_cookie(_nostore(result), token)
+    response = _nostore(result)
+    response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
+    return response
 
 
 @app.post("/api/auth/passkey/options")

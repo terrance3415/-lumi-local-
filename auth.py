@@ -170,13 +170,11 @@ def schedule_session(token, duration_seconds):
 
 
 def cancel_schedule(token):
+    """End scheduled authorization by locking Lumi; the owner must verify again to resume."""
     if not is_authenticated(token):
         return {"ok": False, "error": "Unlock Lumi first."}
-    key = hashlib.sha256(token.encode()).hexdigest()
-    session = _sessions[key]
-    session["scheduled_until"] = None
-    session["expires_at"] = time.time() + SESSION_SECONDS
-    return {"ok": True, "scheduled_active": False}
+    clear_session(token)
+    return {"ok": True, "scheduled_active": False, "locked": True}
 
 
 def scheduled_session(token):

@@ -244,6 +244,7 @@ async function refreshAuth(){
   $('authschedulecancel').hidden=!authInfo.scheduled_active;
   if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
   resetAuthIdle();
+  initApp();
 }
 async function setAuthPin(){
   const pin=$('authpin').value;
@@ -333,6 +334,11 @@ function playBlob(blob){
 async function fetchAudio(res,engine){
   const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({text:res.reply,engine,voice:($('tvoice')&&$('tvoice').value)||''})});
+  if(r.status===401||r.status===423){
+    let d={};try{d=await r.json();}catch(e){}
+    if(r.status===423)$('autherror').textContent=d.message||'Unlock Lumi to continue.';
+    showAuthLock(true);return false;
+  }
   if(!r.ok)return false;
   await playBlob(await r.blob());
   return true;
@@ -785,14 +791,24 @@ $('menu').onclick=async()=>{
   $('tq').onclick=async()=>{if($('tg').value){await api('/api/tasks',{goal:$('tg').value});s.style.display='none';add('bot',"Queued. I'll notify you when it's done.")}};
   $('clr').onclick=async()=>{await api('/api/clear',{});chat.innerHTML='';s.style.display='none'};
 };
-(async()=>{
-  await refreshAuth();
-  if(authInfo.enabled&&!authInfo.authenticated)return;
-  refresh(await api('/api/status'));setInterval(async()=>{if(authInfo.enabled&&!authInfo.authenticated)return;refresh(await api('/api/status'));},30000);
-  (await api('/api/history')).forEach(m=>add(m.role,m.content));
-  // Do not speak this greeting on startup; wait for a user interaction.
-  if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
-})();
+let appStarted=false,appStarting=false;
+async function initApp(){
+  // Runs once: at page load when unlocked, or right after the first successful unlock.
+  if(appStarted||appStarting||(authInfo.enabled&&!authInfo.authenticated))return;
+  appStarting=true;
+  try{
+    const st=await api('/api/status');
+    if(st.error)return;
+    refresh(st);
+    const hist=await api('/api/history');
+    if(Array.isArray(hist))hist.forEach(m=>add(m.role,m.content));
+    // Do not speak this greeting on startup; wait for a user interaction.
+    if(!chat.children.length)add('bot',"Hey, I'm Lumi. Tap the mic, or Live for a back-and-forth talk.");
+    setInterval(async()=>{if(authInfo.enabled&&!authInfo.authenticated)return;const s=await api('/api/status');if(!s.error)refresh(s);},30000);
+    appStarted=true;
+  }finally{appStarting=false;}
+}
+(async()=>{await refreshAuth();})();
 </script>
 </body>
 </html>

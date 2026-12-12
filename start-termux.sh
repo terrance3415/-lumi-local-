@@ -9,8 +9,8 @@ up() { curl -fs -m 2 "$1" >/dev/null 2>&1; }
 LLAMA_ARGS="-np 1 -c 8192 -t 4 --jinja"
 case "${LOCAL_BACKEND:-llama}" in
   llama)
-    if [ "${LUMI_MODE:-}" = "cloud" ]; then
-      echo "Cloud mode; skipping llama-server."
+    if [ "${LUMI_MODE:-}" = "cloud" ] || [ "${LUMI_MODE:-}" = "private_server" ]; then
+      echo "${LUMI_MODE} mode; skipping llama-server."
     elif ! up http://127.0.0.1:8080/health; then
       echo "Starting llama-server..."
       nohup llama-server -m "${MODEL_FILE:?MODEL_FILE not set in .env}" --host 127.0.0.1 --port 8080 \

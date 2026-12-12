@@ -85,6 +85,8 @@ class AuthTests(unittest.TestCase):
         self.assertTrue(auth.schedule_session(token, 4 * 60 * 60)["ok"])
         self.assertTrue(auth.cancel_schedule(token)["ok"])
         self.assertFalse(auth.scheduled_session(token))
+        # Ending a schedule locks Lumi; it must not downgrade into a normal unlocked session.
+        self.assertFalse(auth.is_authenticated(token))
 
 
     def test_passkey_registration_requests_platform_user_verification(self):
@@ -104,6 +106,49 @@ class AuthTests(unittest.TestCase):
         self.assertFalse(auth.enabled())
         self.assertTrue(auth.setup_pin("123456")["ok"])
         self.assertTrue(auth.enabled())
+
+
+class AuthApiTests(unittest.TestCase):
+    """HTTP-level regression tests for the auth middleware."""
+    HEADERS = {"Content-Type": "application/json"}
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        import app
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_store = auth.STORE
+        auth.STORE = Path(self.tmp.name) / "auth.json"
+        auth._sessions.clear()
+        auth._failures.clear()
+        auth.setup_pin("123456")
+        self.token = auth.create_session("passkey")
+        self.client = TestClient(app.app, base_url=f"http://localhost:{config.PORT}",
+                                 cookies={auth.COOKIE: self.token})
+
+    def tearDown(self):
+        auth.STORE = self.old_store
+        auth._sessions.clear()
+        auth._failures.clear()
+        self.tmp.cleanup()
+
+    def test_end_schedule_locks_instead_of_unlocking(self):
+        r = self.client.post("/api/auth/schedule", json={"duration_seconds": 3600}, headers=self.HEADERS)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.post("/api/settings", json={}, headers=self.HEADERS).status_code, 423)
+        r = self.client.post("/api/auth/schedule/cancel", json={}, headers=self.HEADERS)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json().get("locked"))
+        self.assertFalse(auth.is_authenticated(self.token))
+        # Even a client that kept the old cookie is rejected for interactive/sensitive routes.
+        self.client.cookies.set(auth.COOKIE, self.token)
+        self.assertIn(self.client.post("/api/settings", json={}, headers=self.HEADERS).status_code, (401, 423))
+        self.assertIn(self.client.get("/api/status").status_code, (401, 423))
+
+    def test_passkey_enrollment_options_require_unlock(self):
+        auth.clear_session(self.token)
+        r = self.client.post("/api/auth/passkey/options", json={}, headers=self.HEADERS)
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.json()["error"], "authentication_required")
 
 
 if __name__ == "__main__":
