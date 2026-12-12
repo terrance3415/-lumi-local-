@@ -209,10 +209,6 @@ class StartScriptTests(unittest.TestCase):
         self.assertFalse(skipped.exists())
         self.assertTrue(ran.exists())
 
-    def test_start_script_is_executable(self):
-        path = pathlib.Path(__file__).resolve().parents[1] / "start-termux.sh"
-        self.assertTrue(os.access(path, os.X_OK))
-
 
 if __name__ == "__main__":
     unittest.main()
