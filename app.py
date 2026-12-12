@@ -66,8 +66,9 @@ async def guard(request: Request, call_next):
                     status_code=423, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         # Normal sessions slide with activity; scheduled sessions have a fixed absolute expiry.
-        response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
-                            secure=False, samesite="strict", path="/")
+        if request.url.path != "/api/auth/logout":
+            response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
+                                secure=False, samesite="strict", path="/")
         response.headers["Cache-Control"] = "no-store"
         return response
     return await call_next(request)
