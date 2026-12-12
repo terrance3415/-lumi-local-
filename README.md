@@ -4,6 +4,36 @@ Private voice-first phone assistant for Termux (Android, ARM64). Offline-first w
 
 For the standalone Android video-upscaling benchmark, see [bench/npu-upscale](bench/npu-upscale/README.md).
 
+
+## Device lock and fingerprint authentication
+
+Lumi can protect its local API with a device passkey and a hashed PIN fallback.
+
+1. Install Python dependencies with `pip install -r requirements.txt`. On Termux, if the WebAuthn/cryptography dependency needs a source build, first run `pkg install rust clang openssl libffi`.
+2. Start Lumi and open **http://localhost:8765** in Chrome on the phone. Use `localhost` (not the numeric 127.0.0.1 address) for WebAuthn's secure local relying-party origin.
+3. In the Security bar, choose a numeric PIN of at least six digits and select **Set PIN & enable lock**. The PIN is stored only as a PBKDF2-HMAC-SHA256 derived value with a random salt.
+4. Select **Enroll fingerprint / passkey** and follow Android's system prompt. Chrome uses the platform authenticator with user verification required; Android may ask for the device screen-lock credential if fingerprint is unavailable.
+5. Lumi protects its `/api/*` routes while the lock is enabled. `/health` remains available for local health checks. Sessions use HttpOnly, SameSite cookies and lock after 30 minutes of inactivity by default.
+
+Set `LUMI_AUTH_TIMEOUT_SECONDS` in `.env` to change the inactivity timeout. Authentication can be used with the PIN alone if WebAuthn is unavailable. The Android library module at `android/auth` exposes the native AndroidX BiometricPrompt flow for a future native host; the Termux/Chrome app uses WebAuthn directly.
+
+### Owner Scheduled Authorization
+
+After enrolling a platform fingerprint/passkey, unlock Lumi with that passkey and choose a scheduled duration (1, 4, 8, or 12 hours) in the Security bar. This creates a fixed-expiry owner session; activity does not extend its deadline. You can end the schedule early with **End schedule** or **Lock now**.
+
+Scheduled authorization is intentionally limited to background processing and status/history checks. Interactive chat, task creation, payments, vault operations, and other actions require the owner to unlock again. Already queued background jobs continue running on the local server. At the selected expiry, Lumi automatically locks. A server restart invalidates the in-memory session and requires a fresh unlock.
+
+### Fingerprint authority (timed override and sensitive actions)
+
+Your enrolled fingerprint (WebAuthn passkey with required user verification) is the owner authority over Lumi. Lumi, scheduled sessions, automated tools and PIN-only sign-ins cannot supersede, disable or remove it.
+
+- **Timed override ("Pause auth")**: after a fresh fingerprint check you can pause normal authentication for 15 minutes to 12 hours. While it runs, normal use (chat, status, history, voice) needs no re-login and has no inactivity lock. The override belongs to the browser session that started it and has a fixed end: when it expires, or you tap **End override**, Lumi locks and you unlock again. The PIN, a scheduled session or Lumi cannot start or extend one.
+- **Sensitive actions always need a fresh fingerprint** (the server answers `423 biometric_required` and the page prompts for your fingerprint, valid for `LUMI_STEPUP_SECONDS`, 60 s by default, max 300). A timed override, scheduled session or PIN cannot satisfy this. Protected: everything under `/api/vault/*` and `/api/payments/*`, `/api/clear` (deletes chat memory), `/api/smarthome/devices` and `/api/smarthome/discover`, `/api/settings` when it changes `mode` or `local_model` (routing), and the authentication rules themselves: `/api/auth/override/start`, `/api/auth/schedule`, `/api/auth/takeover`, `/api/auth/passkey/remove`, and enrolling any passkey after the first. Rule changes use up the fingerprint proof (single use).
+- **Passkeys can't be locked away**: removing a passkey needs a fingerprint, and the last enrolled passkey can never be removed. No route disables the lock or rewrites the PIN.
+- **Fingerprint always wins**: passkey sign-in is never throttled (only PIN attempts are), it replaces any scheduled session the browser held, and **Take back control** (fingerprint) immediately ends every other session, scheduled or override, and clears PIN lockouts.
+- Lumi's own file and shell tools refuse to read or change the auth file (`data/auth.json`). The shell block is a string check, not an OS sandbox; keep the file at mode 600 (it is created that way).
+- The sensitive gate is part of the device lock: it is active once you set a PIN. Enroll your fingerprint right after setting the PIN, because until then sensitive actions refuse to open at all.
+
 ## Features
 - **Local model**: llama.cpp `llama-server` (or Ollama) with Llama-3.2-3B / Qwen2.5-7B Q4_K_M, native tool calling (plus a JSON-in-text fallback for small models).
 - **Smart router**: quick asks stay local; complex ones (research, coding, drafting, multi-step planning) go to the cloud model (OpenRouter / Gemini / Groq / OpenAI / Anthropic) with a **Plan -> Execute -> Verify** loop, up to 15 tool steps. Falls back to local if the cloud is offline or fails. Force a mode from the UI switcher.

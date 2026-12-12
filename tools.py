@@ -23,7 +23,9 @@ import smarthome as home
 from styles import STYLES
 
 ALLOWED_ROOTS = [config.HOME, pathlib.Path("/sdcard/Download").resolve()]
-DENY_PARTS = {".env", ".ssh", ".gnupg", "lumi.db", "vault.enc"}
+DENY_PARTS = {".env", ".ssh", ".gnupg", "lumi.db", "vault.enc", "auth.json", "auth.tmp"}
+# Lumi may never read or alter the owner's authentication file (enrolled fingerprints, PIN hash).
+PROTECTED_CMD = re.compile(r"auth\.(json|tmp)\b|LUMI_AUTH_FILE", re.I)
 PENDING = {}  # id -> command awaiting user confirmation
 UA = {"User-Agent": "Mozilla/5.0 (Android 13; Mobile) LumiLocal/1.0"}
 
@@ -90,6 +92,8 @@ def run_shell(args, ctx):
     cmd = (args.get("command") or "").strip()
     if not cmd:
         return _j(error="missing command")
+    if PROTECTED_CMD.search(cmd):
+        return _j(error="Lumi cannot read or change the owner's authentication data.")
     if needs_confirm(cmd):
         if ctx.get("background"):
             return _j(error="risky command refused in background task (no one to confirm)")

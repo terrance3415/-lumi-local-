@@ -17,6 +17,7 @@ import tools
 import upscale_queue
 import vault
 import voice
+import auth
 from styles import STYLES
 from connectors.adapters import StripeCheckoutAdapter, StripeError
 from connectors import PaymentApproval
@@ -36,6 +37,32 @@ async def lifespan(app):
 app = FastAPI(title="Lumi Local", lifespan=lifespan)
 ORIGINS = {f"http://127.0.0.1:{config.PORT}", f"http://localhost:{config.PORT}"}
 
+# Sensitive data/actions ALWAYS need a fresh fingerprint (WebAuthn user verification), enforced here on the
+# server. A timed override, scheduled session, PIN-only session, or Lumi's own tools cannot satisfy or disable it.
+SENSITIVE_EXACT = {
+    "/api/clear",                    # deletes private chat memory
+    "/api/smarthome/devices",        # home device inventory
+    "/api/smarthome/discover",       # LAN scan
+    "/api/auth/schedule",            # grants unattended access
+    "/api/auth/override/start",      # pauses normal authentication
+    "/api/auth/takeover",            # ends every other session
+    "/api/auth/passkey/remove",      # passkey management
+}
+SENSITIVE_PREFIXES = ("/api/vault/", "/api/payments/")   # passwords/secrets and money
+SENSITIVE_SETTING_KEYS = ("mode", "local_model")          # routing / model configuration
+
+
+def _is_sensitive(path):
+    return path in SENSITIVE_EXACT or path.startswith(SENSITIVE_PREFIXES)
+
+
+def _biometric_required():
+    enrolled = bool(auth.status().get("passkey_enrolled"))
+    message = ("This needs a fresh fingerprint check." if enrolled else
+               "Enroll your fingerprint/passkey first; sensitive actions can't be done with a PIN alone.")
+    return JSONResponse({"error": "biometric_required", "message": message}, status_code=423,
+                        headers={"Cache-Control": "no-store"})
+
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
@@ -46,7 +73,206 @@ async def guard(request: Request, call_next):
         origin = request.headers.get("origin")
         if (origin and origin not in ORIGINS) or "application/json" not in request.headers.get("content-type", ""):
             return JSONResponse({"error": "forbidden"}, status_code=403)
+    public_paths = {"/", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
+                    "/api/auth/passkey/login-options", "/api/auth/passkey/verify"}
+    if auth.enabled() and request.url.path.startswith("/api/") and request.url.path not in public_paths:
+        token = request.cookies.get(auth.COOKIE)
+        if not auth.is_authenticated(token):
+            return JSONResponse({"error": "authentication_required"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+        if auth.scheduled_session(token):
+            scheduled_reads = {"/api/status", "/api/history", "/api/tasks",
+                               "/api/voice/status", "/api/screen", "/api/upscale/jobs"}
+            schedule_controls = {"/api/auth/logout", "/api/auth/schedule/cancel"}
+            if not ((request.method == "GET" and request.url.path in scheduled_reads)
+                    or request.url.path in schedule_controls):
+                return JSONResponse(
+                    {"error": "owner_reauthentication_required",
+                     "message": "Scheduled authorization is for background processing and status checks. Unlock again for interactive commands or sensitive actions."},
+                    status_code=423, headers={"Cache-Control": "no-store"})
+        sensitive = _is_sensitive(request.url.path)
+        if request.url.path == "/api/settings" and request.method == "POST":
+            try:
+                settings_body = await request.json()
+            except ValueError:
+                settings_body = {}
+            sensitive = isinstance(settings_body, dict) and any(k in settings_body for k in SENSITIVE_SETTING_KEYS)
+        if sensitive and not auth.sensitive_ok(token):
+            return _biometric_required()
+        response = await call_next(request)
+        # Normal sessions slide with activity; scheduled and override sessions have fixed absolute expiries.
+        if request.url.path not in {"/api/auth/logout", "/api/auth/schedule/cancel", "/api/auth/override/cancel"}:
+            response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
+                                secure=False, samesite="strict", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return response
     return await call_next(request)
+
+
+
+def _auth_failure_code(result, default=400):
+    return 423 if result.get("error") == "biometric_required" else default
+
+
+def _auth_cookie(response, token):
+    response.set_cookie(auth.COOKIE, token, max_age=auth.session_cookie_max_age(token), httponly=True,
+                        secure=False, samesite="strict", path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    return _nostore(auth.status(request.cookies.get(auth.COOKIE)))
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: dict):
+    result = auth.setup_pin(body.get("pin"))
+    if not result.get("ok"):
+        return _nostore(result, 400)
+    return _auth_cookie(_nostore({"ok": True, "authenticated": True}), auth.create_session())
+
+
+@app.post("/api/auth/login")
+def auth_login(body: dict, request: Request):
+    result = auth.login_pin(body.get("pin"), request.client.host if request.client else "local")
+    if not result.get("ok"):
+        return _nostore(result, 401)
+    token = result.pop("token")
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    auth.clear_session(request.cookies.get(auth.COOKIE))
+    response = _nostore({"ok": True})
+    response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
+    return response
+
+
+@app.post("/api/auth/schedule")
+def auth_schedule(body: dict, request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.schedule_session(token, body.get("duration_seconds"))
+    if not result.get("ok"):
+        return _nostore(result, _auth_failure_code(result))
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/schedule/cancel")
+def auth_schedule_cancel(request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.cancel_schedule(token)
+    if not result.get("ok"):
+        return _nostore(result, 401)
+    response = _nostore(result)
+    response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
+    return response
+
+
+@app.post("/api/auth/passkey/options")
+def auth_passkey_options(request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    if not auth.is_authenticated(token):
+        return _nostore({"error": "Unlock with your PIN before enrolling a passkey."}, 401)
+    if auth.status(token)["passkey_enrolled"] and not auth.has_biometric(token):
+        return _biometric_required()  # adding more passkeys is owner-only
+    try:
+        return _nostore(auth.registration_options(request))
+    except (ValueError, RuntimeError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+
+@app.post("/api/auth/passkey/login-options")
+def auth_passkey_login_options(request: Request):
+    try:
+        return _nostore(auth.authentication_options(request))
+    except (ValueError, RuntimeError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.post("/api/auth/passkey/verify")
+def auth_passkey_verify(body: dict, request: Request):
+    try:
+        if body.get("action") == "register":
+            if not auth.is_authenticated(request.cookies.get(auth.COOKIE)):
+                return _nostore({"error": "Unlock with your PIN before enrolling a passkey."}, 401)
+            return _nostore(auth.verify_registration(request, body.get("credential") or {},
+                                                     request.cookies.get(auth.COOKIE)))
+        if body.get("action") == "login":
+            result = auth.verify_authentication(request, body.get("credential") or {})
+            token = result.pop("token")
+            # A fingerprint sign-in replaces whatever (e.g. scheduled) session this browser was holding.
+            auth.clear_session(request.cookies.get(auth.COOKIE))
+            return _auth_cookie(_nostore(result), token)
+        return _nostore({"error": "Invalid passkey action."}, 400)
+    except PermissionError:
+        return _biometric_required()
+    except Exception as exc:
+        return _nostore({"error": str(exc) or "Passkey verification failed."}, 400)
+
+
+@app.post("/api/auth/stepup/options")
+def auth_stepup_options(request: Request):
+    try:
+        return _nostore(auth.stepup_options(request, request.cookies.get(auth.COOKIE)))
+    except PermissionError as exc:
+        return _nostore({"error": "owner_reauthentication_required", "message": str(exc)}, 423)
+    except (ValueError, RuntimeError) as exc:
+        return _nostore({"error": str(exc)}, 400)
+
+
+@app.post("/api/auth/stepup/verify")
+def auth_stepup_verify(body: dict, request: Request):
+    try:
+        return _nostore(auth.verify_stepup(request, request.cookies.get(auth.COOKIE), body.get("credential") or {}))
+    except PermissionError as exc:
+        return _nostore({"error": "owner_reauthentication_required", "message": str(exc)}, 423)
+    except Exception as exc:
+        return _nostore({"error": str(exc) or "Fingerprint verification failed."}, 400)
+
+
+@app.post("/api/auth/override/start")
+def auth_override_start(body: dict, request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.start_override(token, body.get("duration_seconds"))
+    if not result.get("ok"):
+        return _nostore(result, _auth_failure_code(result))
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/override/cancel")
+def auth_override_cancel(request: Request):
+    result = auth.cancel_override(request.cookies.get(auth.COOKIE))
+    if not result.get("ok"):
+        return _nostore(result, 400)
+    response = _nostore(result)
+    response.delete_cookie(auth.COOKIE, path="/", samesite="strict")
+    return response
+
+
+@app.post("/api/auth/takeover")
+def auth_takeover(request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    result = auth.takeover(token)
+    if not result.get("ok"):
+        return _nostore(result, _auth_failure_code(result))
+    return _auth_cookie(_nostore(result), token)
+
+
+@app.post("/api/auth/passkey/remove")
+def auth_passkey_remove(body: dict, request: Request):
+    result = auth.remove_passkey(request.cookies.get(auth.COOKIE), body.get("id") or "")
+    if not result.get("ok"):
+        return _nostore(result, _auth_failure_code(result, 400))
+    return _nostore(result)
 
 
 @app.get("/")
@@ -285,13 +511,13 @@ def status():
 
 @app.post("/api/settings")
 def settings(body: dict):
-    allowed = {"mode": {"auto", "local", "cloud"},
+    allowed = {"mode": {"auto", "local", "private_server", "cloud"},
                "tts_engine": {"edge", "browser", "piper", "termux"},
                "tts_voice": set(voice.VOICES),
                "stt_engine": {"termux", "whisper"}, "style": set(STYLES)}
     for k, ok in allowed.items():
         if body.get(k) in ok:
-            config.SETTINGS[k] = body[k]
+            config.SETTINGS[k] = config.normalize_mode(body[k]) if k == "mode" else body[k]
     if body.get("local_model"):
         config.LOCAL_MODEL = str(body["local_model"])
     return status()

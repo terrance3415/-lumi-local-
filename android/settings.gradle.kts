@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "lumi-android"
-include(":upscale-queue")
+include(":upscale-queue", ":auth")

@@ -191,17 +191,23 @@ class StartScriptTests(unittest.TestCase):
         subprocess.run(["bash", str(script)], cwd=tmp, env=env, timeout=20, check=True)
         return llama_log, ran
 
-    def test_cloud_skips_llama_and_local_uses_small_cache(self):
+    def test_cloud_skips_llama_and_local_uses_eight_k_context(self):
         text = (pathlib.Path(__file__).resolve().parents[1] / "start-termux.sh").read_text()
-        self.assertIn("-np 1 -c 2048 --cache-ram 0", text)
+        self.assertIn('-np 1 -c 8192 -t 4 --jinja', text)
+        self.assertNotIn('--cache-ram 0', text)
         skipped, ran = self._run("cloud")
         self.assertFalse(skipped.exists())
         self.assertTrue(ran.exists())
         used, _ = self._run("local")
         args = used.read_text()
         self.assertIn("-np 1", args)
-        self.assertIn("-c 2048", args)
-        self.assertIn("--cache-ram 0", args)
+        self.assertIn("-c 8192", args)
+        self.assertNotIn("--cache-ram 0", args)
+
+    def test_private_server_mode_skips_llama(self):
+        skipped, ran = self._run("private_server")
+        self.assertFalse(skipped.exists())
+        self.assertTrue(ran.exists())
 
 
 if __name__ == "__main__":

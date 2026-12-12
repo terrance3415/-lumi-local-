@@ -89,6 +89,27 @@ def test_ui_controls_stay_wired():
     assert html.count("closePayments();") >= 4
 
 
+def test_startup_loads_after_unlock_and_tts_uses_lock_screen():
+    html = _html()
+    assert "async function initApp()" in html
+    assert "appStarted||appStarting" in html  # no double-loading
+    refresh = html[html.index("async function refreshAuth()"):html.index("async function setAuthPin()")]
+    assert "initApp();" in refresh  # unlock -> refreshAuth -> initial load
+    tts = html[html.index("async function fetchAudio"):html.index("function pickBrowserVoice")]
+    assert "showAuthLock(true)" in tts and "423" in tts
+
+
+def test_biometric_override_and_stepup_wiring():
+    html = _html()
+    for marker in ('id="authoverride"', 'id="authoverridecancel"', 'id="authtakeover"', 'id="overridebanner"',
+                   "/api/auth/override/start", "/api/auth/override/cancel", "/api/auth/takeover",
+                   "/api/auth/stepup/options", "/api/auth/stepup/verify", "biometric_required",
+                   "function stepUpBiometric()"):
+        assert marker in html, marker
+    api = html[html.index("async function api(path,body,retried)"):html.index("let authInfo=")]
+    assert "stepUpBiometric()" in api and "retried" in api  # prompt once, then retry once
+
+
 def test_inline_script_parses():
     html = _html()
     scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, flags=re.I | re.S)

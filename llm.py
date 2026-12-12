@@ -222,6 +222,12 @@ def chat(backend, messages, tools=None, model=None):
     if backend == "local":
         with local_slot():
             return _openai(config.LOCAL_URL, "", model or config.LOCAL_MODEL, messages, tools, timeout=300)
+    if backend == "private_server":
+        if not config.PRIVATE_SERVER_URL:
+            raise RuntimeError("private server URL is not configured")
+        return _openai(config.PRIVATE_SERVER_URL, config.PRIVATE_SERVER_KEY, model or config.LOCAL_MODEL, messages, tools, timeout=180)
+    if not config.ALLOW_THIRD_PARTY_CLOUD:
+        raise RuntimeError("third-party cloud is disabled; configure PRIVATE_SERVER_URL or explicitly enable LUMI_ALLOW_THIRD_PARTY_CLOUD")
     cfg = config.cloud_config()
     if not cfg:
         raise RuntimeError("no cloud API key configured")
@@ -294,15 +300,23 @@ def is_complex(text):
 
 
 def route(text, mode):
-    """Return (backend, complex, note)."""
-    cloud = config.cloud_config()
+    """Return (backend, complex, note); auto prefers local then owner's private server."""
+    mode = config.normalize_mode(mode)
     cx = is_complex(text)
     if mode == "local":
         return "local", cx, "local (forced)"
-    if mode == "cloud":
-        if cloud and is_online():
-            return "cloud", cx, f"cloud:{cloud['name']} (forced)"
-        return "local", cx, "local (cloud unavailable)"
-    if cx and cloud and is_online():
-        return "cloud", True, f"cloud:{cloud['name']} (complex task)"
-    return "local", cx, "local (quick ask)" if not cx else "local (no cloud available)"
+    if mode == "private_server":
+        if config.PRIVATE_SERVER_URL:
+            return "private_server", cx, "private server (forced)"
+        if config.ALLOW_THIRD_PARTY_CLOUD and config.cloud_config() and is_online():
+            cfg = config.cloud_config()
+            return "cloud", cx, "third-party cloud:" + cfg["name"] + " (explicitly enabled)"
+        return "local", cx, "local (private server unavailable)"
+    if local_up():
+        return "local", cx, "local (auto: preferred)"
+    if config.PRIVATE_SERVER_URL:
+        return "private_server", cx, "private server (auto fallback)"
+    if config.ALLOW_THIRD_PARTY_CLOUD and config.cloud_config() and is_online():
+        cfg = config.cloud_config()
+        return "cloud", cx, "third-party cloud:" + cfg["name"] + " (owner enabled)"
+    return "local", cx, "local (no approved fallback)"
