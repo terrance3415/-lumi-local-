@@ -31,7 +31,8 @@ SENSITIVE = [
     ("POST", "/api/clear"), ("GET", "/api/smarthome/devices"), ("POST", "/api/smarthome/discover"),
     ("POST", "/api/settings:mode"), ("POST", "/api/settings:local_model"),
 ]
-NORMAL = [("GET", "/api/status"), ("GET", "/api/history"), ("GET", "/api/tasks"), ("GET", "/api/voice/status")]
+# Routes that don't touch the database (the test client does not run the app lifespan that creates it).
+NORMAL = [("GET", "/api/status"), ("GET", "/api/screen"), ("GET", "/api/voice/status")]
 
 
 class Virtual:
@@ -227,8 +228,7 @@ class SensitiveGateTests(Base):
                 self.assertEqual(r.status_code, 423, f"{name} {method} {path}")
                 self.assertIn(r.json()["error"], {"biometric_required", "owner_reauthentication_required"})
             for method, path in NORMAL:
-                if name != "scheduled" or path in ("/api/status", "/api/history", "/api/tasks", "/api/voice/status"):
-                    self.assertEqual(self.call(c, method, path).status_code, 200, f"{name} {path}")
+                self.assertEqual(self.call(c, method, path).status_code, 200, f"{name} {path}")
 
     def test_override_never_supersedes_gate_until_fresh_fingerprint(self):
         c = self.override_client()
