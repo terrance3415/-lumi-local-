@@ -13,9 +13,15 @@ Lumi can protect its local API with a device passkey and a hashed PIN fallback.
 2. Start Lumi and open **http://localhost:8765** in Chrome on the phone. Use `localhost` (not the numeric 127.0.0.1 address) for WebAuthn's secure local relying-party origin.
 3. In the Security bar, choose a numeric PIN of at least six digits and select **Set PIN & enable lock**. The PIN is stored only as a PBKDF2-HMAC-SHA256 derived value with a random salt.
 4. Select **Enroll fingerprint / passkey** and follow Android's system prompt. Chrome uses the platform authenticator with user verification required; Android may ask for the device screen-lock credential if fingerprint is unavailable.
-5. Lumi protects its `/api/*` routes while the lock is enabled. `/health` remains available for local health checks. Sessions use HttpOnly, SameSite cookies and lock after inactivity (15 minutes by default).
+5. Lumi protects its `/api/*` routes while the lock is enabled. `/health` remains available for local health checks. Sessions use HttpOnly, SameSite cookies and lock after 30 minutes of inactivity by default.
 
 Set `LUMI_AUTH_TIMEOUT_SECONDS` in `.env` to change the inactivity timeout. Authentication can be used with the PIN alone if WebAuthn is unavailable. The Android library module at `android/auth` exposes the native AndroidX BiometricPrompt flow for a future native host; the Termux/Chrome app uses WebAuthn directly.
+
+### Owner Scheduled Authorization
+
+After enrolling a platform fingerprint/passkey, unlock Lumi with that passkey and choose a scheduled duration (1, 4, 8, or 12 hours) in the Security bar. This creates a fixed-expiry owner session; activity does not extend its deadline. You can end the schedule early with **End schedule** or **Lock now**.
+
+Scheduled authorization is intentionally limited to background processing and status/history checks. Interactive chat, task creation, payments, vault operations, and other actions require the owner to unlock again. Already queued background jobs continue running on the local server. At the selected expiry, Lumi automatically locks. A server restart invalidates the in-memory session and requires a fresh unlock.
 
 ## Features
 - **Local model**: llama.cpp `llama-server` (or Ollama) with Llama-3.2-3B / Qwen2.5-7B Q4_K_M, native tool calling (plus a JSON-in-text fallback for small models).
