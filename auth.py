@@ -16,7 +16,9 @@ import config
 
 STORE = Path(config.env("LUMI_AUTH_FILE", str(config.ROOT / "data" / "auth.json")))
 COOKIE = "lumi_session"
-SESSION_SECONDS = max(60, int(config.env("LUMI_AUTH_TIMEOUT_SECONDS", "900")))
+SESSION_SECONDS = max(60, int(config.env("LUMI_AUTH_TIMEOUT_SECONDS", "1800")))
+SCHEDULE_MIN_SECONDS = 3600
+SCHEDULE_MAX_SECONDS = 12 * 60 * 60
 PIN_ITERATIONS = 600_000
 _sessions = {}
 _challenges = {}
@@ -57,9 +59,16 @@ def enabled():
 
 def status(token=None):
     data = _read()
+    authenticated = is_authenticated(token)
+    session = _sessions.get(hashlib.sha256(token.encode()).hexdigest(), {}) if token else {}
+    scheduled_until = session.get("scheduled_until")
     return {"enabled": bool(data.get("enabled")), "configured": bool(data.get("pin")),
             "passkey_enrolled": bool(data.get("credentials")),
-            "authenticated": is_authenticated(token), "timeout_seconds": SESSION_SECONDS}
+            "authenticated": authenticated, "timeout_seconds": SESSION_SECONDS,
+            "schedule_min_seconds": SCHEDULE_MIN_SECONDS,
+            "schedule_max_seconds": SCHEDULE_MAX_SECONDS,
+            "scheduled_until": scheduled_until if authenticated else None,
+            "scheduled_active": bool(authenticated and scheduled_until and scheduled_until > time.time())}
 
 
 def _derive(pin, salt):
@@ -106,12 +115,16 @@ def login_pin(pin, client_key="local"):
         _bad_attempt(client_key)
         return {"ok": False, "error": "Incorrect PIN."}
     _failures.pop(client_key, None)
-    return {"ok": True, "token": create_session()}
+    return {"ok": True, "token": create_session("pin")}
 
 
-def create_session():
+def create_session(auth_method="pin"):
     token = secrets.token_urlsafe(32)
-    _sessions[hashlib.sha256(token.encode()).hexdigest()] = time.time() + SESSION_SECONDS
+    _sessions[hashlib.sha256(token.encode()).hexdigest()] = {
+        "expires_at": time.time() + SESSION_SECONDS,
+        "scheduled_until": None,
+        "auth_method": auth_method,
+    }
     return token
 
 
@@ -119,12 +132,69 @@ def is_authenticated(token):
     if not token:
         return False
     key = hashlib.sha256(token.encode()).hexdigest()
-    expiry = _sessions.get(key, 0)
-    if expiry <= time.time():
+    session = _sessions.get(key)
+    if not isinstance(session, dict):
         _sessions.pop(key, None)
         return False
-    _sessions[key] = time.time() + SESSION_SECONDS
+    now = time.time()
+    scheduled_until = session.get("scheduled_until")
+    if scheduled_until is not None:
+        if scheduled_until <= now:
+            _sessions.pop(key, None)
+            return False
+        # Scheduled authorization has an absolute deadline; activity never extends it.
+        session["expires_at"] = scheduled_until
+        return True
+    if session.get("expires_at", 0) <= now:
+        _sessions.pop(key, None)
+        return False
+    session["expires_at"] = now + SESSION_SECONDS
     return True
+
+
+def schedule_session(token, duration_seconds):
+    if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, int):
+        return {"ok": False, "error": "Choose a valid scheduled duration."}
+    if not SCHEDULE_MIN_SECONDS <= duration_seconds <= SCHEDULE_MAX_SECONDS:
+        return {"ok": False, "error": "Scheduled authorization must be between 1 and 12 hours."}
+    if not is_authenticated(token):
+        return {"ok": False, "error": "Unlock Lumi before scheduling authorization."}
+    key = hashlib.sha256(token.encode()).hexdigest()
+    session = _sessions[key]
+    if session.get("auth_method") != "passkey":
+        return {"ok": False, "error": "Verify with your enrolled fingerprint/passkey before scheduling unattended access."}
+    until = time.time() + duration_seconds
+    session["scheduled_until"] = until
+    session["expires_at"] = until
+    return {"ok": True, "scheduled_until": until, "duration_seconds": duration_seconds}
+
+
+def cancel_schedule(token):
+    if not is_authenticated(token):
+        return {"ok": False, "error": "Unlock Lumi first."}
+    key = hashlib.sha256(token.encode()).hexdigest()
+    session = _sessions[key]
+    session["scheduled_until"] = None
+    session["expires_at"] = time.time() + SESSION_SECONDS
+    return {"ok": True, "scheduled_active": False}
+
+
+def scheduled_session(token):
+    if not is_authenticated(token):
+        return False
+    key = hashlib.sha256(token.encode()).hexdigest()
+    return bool(_sessions[key].get("scheduled_until"))
+
+
+def session_cookie_max_age(token):
+    if not token:
+        return SESSION_SECONDS
+    key = hashlib.sha256(token.encode()).hexdigest()
+    session = _sessions.get(key, {})
+    until = session.get("scheduled_until") if isinstance(session, dict) else None
+    if until:
+        return max(0, int(until - time.time()))
+    return SESSION_SECONDS
 
 
 def clear_session(token):
@@ -227,4 +297,4 @@ def verify_authentication(request, credential):
         require_user_verification=True)
     record["sign_count"] = result.new_sign_count
     _write(data)
-    return {"ok": True, "token": create_session()}
+    return {"ok": True, "token": create_session("pin")}
