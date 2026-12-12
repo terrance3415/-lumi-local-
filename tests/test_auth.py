@@ -55,6 +55,38 @@ class AuthTests(unittest.TestCase):
         self.assertFalse(auth.is_authenticated(token))
 
 
+    def test_scheduled_authorization_requires_passkey(self):
+        token = auth.create_session("pin")
+        result = auth.schedule_session(token, 8 * 60 * 60)
+        self.assertFalse(result["ok"])
+        self.assertIn("fingerprint/passkey", result["error"])
+
+    def test_scheduled_authorization_has_fixed_expiry(self):
+        with patch("auth.time.time", return_value=1000):
+            token = auth.create_session("passkey")
+            result = auth.schedule_session(token, 4 * 60 * 60)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["scheduled_until"], 15400)
+        with patch("auth.time.time", return_value=1200):
+            self.assertTrue(auth.is_authenticated(token))
+            self.assertTrue(auth.scheduled_session(token))
+            self.assertGreater(auth.session_cookie_max_age(token), 0)
+        with patch("auth.time.time", return_value=15401):
+            self.assertFalse(auth.is_authenticated(token))
+
+    def test_scheduled_authorization_rejects_invalid_duration(self):
+        token = auth.create_session("passkey")
+        self.assertFalse(auth.schedule_session(token, 30 * 60)["ok"])
+        self.assertFalse(auth.schedule_session(token, 13 * 60 * 60)["ok"])
+        self.assertFalse(auth.schedule_session(token, True)["ok"])
+
+    def test_owner_can_cancel_scheduled_authorization(self):
+        token = auth.create_session("passkey")
+        self.assertTrue(auth.schedule_session(token, 4 * 60 * 60)["ok"])
+        self.assertTrue(auth.cancel_schedule(token)["ok"])
+        self.assertFalse(auth.scheduled_session(token))
+
+
     def test_passkey_registration_requests_platform_user_verification(self):
         request = SimpleNamespace(headers={"host": f"localhost:{config.PORT}"})
         options = auth.registration_options(request)
