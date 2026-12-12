@@ -59,11 +59,13 @@ class AuthTests(unittest.TestCase):
         token = auth.create_session("pin")
         result = auth.schedule_session(token, 8 * 60 * 60)
         self.assertFalse(result["ok"])
-        self.assertIn("fingerprint/passkey", result["error"])
+        self.assertEqual(result["error"], "biometric_required")
+        self.assertIn("fingerprint/passkey", result["message"])
 
     def test_scheduled_authorization_has_fixed_expiry(self):
         with patch("auth.time.time", return_value=1000):
             token = auth.create_session("passkey")
+            auth.grant_biometric(token)  # a verified fingerprint step-up is required to schedule
             result = auth.schedule_session(token, 4 * 60 * 60)
         self.assertTrue(result["ok"])
         self.assertEqual(result["scheduled_until"], 15400)
@@ -82,6 +84,7 @@ class AuthTests(unittest.TestCase):
 
     def test_owner_can_cancel_scheduled_authorization(self):
         token = auth.create_session("passkey")
+        auth.grant_biometric(token)
         self.assertTrue(auth.schedule_session(token, 4 * 60 * 60)["ok"])
         self.assertTrue(auth.cancel_schedule(token)["ok"])
         self.assertFalse(auth.scheduled_session(token))
@@ -132,6 +135,7 @@ class AuthApiTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_end_schedule_locks_instead_of_unlocking(self):
+        auth.grant_biometric(self.token)
         r = self.client.post("/api/auth/schedule", json={"duration_seconds": 3600}, headers=self.HEADERS)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.client.post("/api/settings", json={}, headers=self.HEADERS).status_code, 423)

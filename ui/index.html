@@ -63,6 +63,7 @@ pre code{padding:0;background:none}
 #authpanel input,#authpanel select{min-width:100px;max-width:150px;background:#111426;color:var(--tx);border:1px solid #49436a;border-radius:9px;padding:8px}
 #authpanel button{padding:7px 10px}
 #authstate{color:#c8b9ff;flex:1;min-width:130px}
+#overridebanner{flex-basis:100%;padding:7px 10px;border-radius:9px;background:#3a2a66;border:1px solid #7a5fd1;color:#efe8ff}
 #authlock{position:fixed;inset:0;z-index:1000;background:rgba(9,10,20,.98);display:none;align-items:center;justify-content:center;padding:24px}
 #authlock .authcard{width:min(420px,100%);background:var(--card);border:1px solid #49436a;border-radius:18px;padding:22px;box-shadow:0 16px 60px #0009}
 #authlock h2{margin:0 0 8px;font-size:22px}
@@ -95,6 +96,14 @@ pre code{padding:0;background:none}
   </select>
   <button id="authschedule" type="button" hidden>Authorize background</button>
   <button id="authschedulecancel" type="button" hidden>End schedule</button>
+  <select id="authoverrideduration" aria-label="Timed override duration" hidden>
+    <option value="900">15 min</option><option value="3600">1 hour</option>
+    <option value="14400">4 hours</option><option value="28800" selected>8 hours</option><option value="43200">12 hours</option>
+  </select>
+  <button id="authoverride" type="button" hidden>Pause auth (fingerprint)</button>
+  <button id="authoverridecancel" type="button" hidden>End override</button>
+  <button id="authtakeover" type="button" hidden>Take back control (fingerprint)</button>
+  <div id="overridebanner" role="status" hidden></div>
 </div>
 <div id="authlock" role="dialog" aria-modal="true" aria-labelledby="authlocktitle">
   <div class="authcard">
@@ -197,11 +206,41 @@ const chat=$('chat');
 let speak=true,player=null,busy=false,live=false,epoch=0,rec=null,vrows=[],vedit='';
 let screenStream=null,screenVideo=null,pendingShot=null;
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function api(path,body){
+async function rawApi(path,body){
   const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data=await r.json();
-  if(r.status===401&&data.error==='authentication_required')showAuthLock(true);
-  if(r.status===423&&data.error==='owner_reauthentication_required'){
+  let data;try{data=await r.json();}catch(e){data={error:'bad_response'};}
+  return {status:r.status,data};
+}
+let stepUpPromise=null;
+// Sensitive actions (vault, payments, routing, passkeys...) always need a fresh fingerprint. The server answers
+// 423 biometric_required; we prompt for the fingerprint once and retry. No timed override skips this.
+function stepUpBiometric(){
+  if(stepUpPromise)return stepUpPromise;
+  stepUpPromise=(async()=>{
+    if(!window.PublicKeyCredential||!navigator.credentials){$('authstate').textContent='Fingerprint check needs Chrome with passkey support.';return false;}
+    try{
+      const o=(await rawApi('/api/auth/stepup/options',{})).data;
+      if(o.error)throw new Error(o.message||o.error);
+      o.challenge=fromB64u(o.challenge);
+      if(o.allowCredentials)o.allowCredentials=o.allowCredentials.map(x=>({...x,id:fromB64u(x.id)}));
+      const c=await navigator.credentials.get({publicKey:o});
+      const r=(await rawApi('/api/auth/stepup/verify',{credential:credentialJSON(c)})).data;
+      if(!r.ok)throw new Error(r.error||'Fingerprint check failed.');
+      return true;
+    }catch(e){$('authstate').textContent=e.message||'Fingerprint check cancelled.';return false;}
+    finally{stepUpPromise=null;}
+  })();
+  return stepUpPromise;
+}
+async function api(path,body,retried){
+  const {status,data}=await rawApi(path,body);
+  if(status===423&&data.error==='biometric_required'&&!retried){
+    if(await stepUpBiometric())return api(path,body,true);
+    $('authstate').textContent=data.message||'Fingerprint required.';
+    return data;
+  }
+  if(status===401&&data.error==='authentication_required')showAuthLock(true);
+  if(status===423&&data.error==='owner_reauthentication_required'){
     $('autherror').textContent=data.message||'Unlock Lumi to continue.';
     showAuthLock(true);
   }
@@ -211,8 +250,10 @@ let authInfo={enabled:false,authenticated:false,passkey_enrolled:false},authIdle
 function resetAuthIdle(){
   clearTimeout(authIdleTimer);
   if(authInfo.enabled&&authInfo.authenticated){
-    if(authInfo.scheduled_active&&authInfo.scheduled_until){
-      const remaining=Math.max(0,authInfo.scheduled_until-Date.now()/1000);
+    const fixedUntil=authInfo.scheduled_active?authInfo.scheduled_until:(authInfo.override_active?authInfo.override_until:null);
+    if(fixedUntil){
+      // Scheduled/override sessions have a fixed end and no inactivity lock; re-check status at expiry.
+      const remaining=Math.max(0,fixedUntil-Date.now()/1000);
       authIdleTimer=setTimeout(refreshAuth,remaining*1000+250);
       return;
     }
@@ -242,6 +283,15 @@ async function refreshAuth(){
   $('authscheduleduration').hidden=!authInfo.enabled||!authInfo.authenticated||!authInfo.passkey_enrolled||!!authInfo.scheduled_active;
   $('authschedule').hidden=!authInfo.enabled||!authInfo.authenticated||!authInfo.passkey_enrolled||!!authInfo.scheduled_active;
   $('authschedulecancel').hidden=!authInfo.scheduled_active;
+  const unlocked=authInfo.enabled&&authInfo.authenticated;
+  const canFinger=unlocked&&authInfo.passkey_enrolled;
+  $('authoverrideduration').hidden=!canFinger||!!authInfo.override_active||!!authInfo.scheduled_active;
+  $('authoverride').hidden=!canFinger||!!authInfo.override_active||!!authInfo.scheduled_active;
+  $('authoverridecancel').hidden=!authInfo.override_active;
+  $('authtakeover').hidden=!canFinger||!!authInfo.scheduled_active;
+  const banner=$('overridebanner');
+  banner.hidden=!authInfo.override_active;
+  if(authInfo.override_active)banner.textContent='Timed override active until '+new Date(authInfo.override_until*1000).toLocaleTimeString()+' - normal use needs no re-login. Vault, payments, routing and passkeys still need your fingerprint.';
   if(authInfo.enabled&&!authInfo.authenticated)showAuthLock(true);else showAuthLock(false);
   resetAuthIdle();
   initApp();
@@ -295,6 +345,22 @@ $('authschedule').onclick=async()=>{
   const r=await api('/api/auth/schedule',{duration_seconds});
   if(!r.ok){$('authstate').textContent=r.error||'Could not schedule authorization.';return;}
   await refreshAuth();
+};
+$('authoverride').onclick=async()=>{
+  const duration_seconds=Number($('authoverrideduration').value);
+  const r=await api('/api/auth/override/start',{duration_seconds}); // prompts for the fingerprint on 423
+  if(!r.ok){$('authstate').textContent=r.message||r.error||'Could not start the override.';return;}
+  await refreshAuth();
+};
+$('authoverridecancel').onclick=async()=>{
+  const r=await api('/api/auth/override/cancel',{});
+  if(!r.ok){$('authstate').textContent=r.error||'Could not end the override.';return;}
+  await refreshAuth(); // the server locked Lumi; unlock again to continue
+};
+$('authtakeover').onclick=async()=>{
+  const r=await api('/api/auth/takeover',{});
+  if(!r.ok){$('authstate').textContent=r.message||r.error||'Could not take back control.';return;}
+  await refreshAuth();$('authstate').textContent='You have control. '+(r.sessions_ended||0)+' other session(s) ended.';
 };
 $('authschedulecancel').onclick=async()=>{
   const r=await api('/api/auth/schedule/cancel',{});
